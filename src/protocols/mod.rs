@@ -4,7 +4,7 @@ pub mod discovery;
 pub mod ds4;
 pub mod l30_pro;
 
-pub use discovery::{auto_discover_peripherals, DiscoveredPeripheral};
+pub use discovery::{auto_discover_all_peripherals, lookup_vendor_name};
 
 use std::sync::Mutex;
 use std::time::Instant;
@@ -76,7 +76,10 @@ pub struct ScanContext {
 
 #[derive(Debug, Clone)]
 pub struct ScannedDevice {
+    pub id: String,
     pub name: String,
+    pub vendor: String,
+    pub kind: DeviceKind,
     pub is_connected: bool,
     pub status_text: String,
     pub percentage: Option<u8>,
@@ -142,7 +145,10 @@ impl DeviceProfile {
             let status_text = format!("{}%{} ({})", info.percentage, charge_str, info.connection);
 
             return ScannedDevice {
+                id: format!("{:?}", self.kind),
                 name: self.display_name.clone(),
+                vendor: "".into(),
+                kind: self.kind,
                 is_connected: true,
                 status_text,
                 percentage: Some(info.percentage),
@@ -180,7 +186,6 @@ impl DeviceProfile {
                 }
             }
 
-            // Nếu có giá trị pin hợp lệ trước đó, hiển thị kèm giải thích rõ ràng và giữ % pin trên icon
             let (pct, charging, is_stale, status) = if let Some((last_pct, last_chg, _last_time)) = self.last_valid_battery {
                 let full_status = if reason.contains("ngủ") || reason.contains("Sleep") || reason.contains("tạm nghỉ") {
                     format!("{}% (Chuột tạm nghỉ)", last_pct)
@@ -195,7 +200,10 @@ impl DeviceProfile {
             };
 
             return ScannedDevice {
+                id: format!("{:?}", self.kind),
                 name: self.display_name.clone(),
+                vendor: "".into(),
+                kind: self.kind,
                 is_connected: true,
                 status_text: status,
                 percentage: pct,
@@ -210,10 +218,13 @@ impl DeviceProfile {
 
         // 3. Toàn bộ transport đều NotPresent (rút hẳn / ngắt kết nối)
         self.last_live_kind = None;
-        self.last_valid_battery = None; // Xóa cache pin khi thiết bị ngắt kết nối hoàn toàn
+        self.last_valid_battery = None;
 
         ScannedDevice {
+            id: format!("{:?}", self.kind),
             name: self.display_name.clone(),
+            vendor: "".into(),
+            kind: self.kind,
             is_connected: false,
             status_text: "Chưa kết nối".into(),
             percentage: None,
@@ -360,99 +371,12 @@ pub fn scan_peripherals() -> Vec<ScannedDevice> {
         timestamp_str,
     };
 
-    let cfg = crate::config::AppConfig::load();
-
-    let mut guard = PROFILES.lock().unwrap_or_else(|e| e.into_inner());
-    if guard.is_none() {
-        *guard = Some(build_default_profiles());
-    }
-
-    let profiles = guard.as_mut().unwrap();
-    let mut results = Vec::new();
-    for profile in profiles.iter_mut() {
-        let mut dev = profile.probe(&ctx);
-        dev.is_enabled = cfg.is_device_enabled(&dev.name);
-        results.push(dev);
-    }
-
-    // Thêm các thiết bị ngoại vi được người dùng đưa vào hàng chờ hiển thị
-    for cd in &cfg.custom_devices {
-        let is_connected = ctx.hid_devices.iter().any(|d| d.vid == cd.vid && d.pid == cd.pid);
-        let status_text = if is_connected {
-            format!("{} (Đang kết nối)", cd.connection)
-        } else {
-            "Chưa kết nối".to_string()
-        };
-        let conn_type = if cd.connection.contains("Dongle") {
-            Some(ConnectionType::Dongle24G)
-        } else if cd.connection.contains("Bluetooth") {
-            Some(ConnectionType::Bluetooth)
-        } else {
-            Some(ConnectionType::Wired)
-        };
-        results.push(ScannedDevice {
-            name: cd.name.clone(),
-            is_connected,
-            status_text,
-            percentage: None,
-            is_charging: false,
-            is_stale: false,
-            connection_type: conn_type,
-            vid_pid: Some((cd.vid, cd.pid)),
-            last_updated: ctx.timestamp_str.clone(),
-            is_enabled: cd.enabled,
-        });
-    }
-
-    results
+    auto_discover_all_peripherals(&ctx)
 }
 
-/// Dùng cho cờ dòng lệnh `--scan-once` để kiểm tra chi tiết từng transport của thiết bị
-pub fn scan_once_detailed() -> Vec<(String, Vec<(String, TransportKind, TransportState)>, ScannedDevice)> {
-    let _scan_guard = SCAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-
-    let hid_devices = enumerate_all_hid_devices().unwrap_or_default();
-    let bt_devices = scan_bluetooth_devices();
-    let timestamp_str = current_time_str();
-
-    let ctx = ScanContext {
-        hid_devices,
-        bt_devices,
-        timestamp_str,
-    };
-
-    let mut guard = PROFILES.lock().unwrap_or_else(|e| e.into_inner());
-    if guard.is_none() {
-        *guard = Some(build_default_profiles());
-    }
-
-    let profiles = guard.as_mut().unwrap();
-    let mut out = Vec::new();
-
-    for profile in profiles.iter_mut() {
-        let mut transport_details = Vec::new();
-        for t in profile.transports.iter_mut() {
-            let state = t.probe(&ctx);
-            transport_details.push((t.name().to_string(), t.kind(), state));
-        }
-        let chosen = profile.probe(&ctx);
-        out.push((profile.display_name.clone(), transport_details, chosen));
-    }
-
-    out
-}
-
-pub fn scan_discovered_new_devices() -> Vec<DiscoveredPeripheral> {
-    let _scan_guard = SCAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    let hid_devices = enumerate_all_hid_devices().unwrap_or_default();
-    let bt_devices = scan_bluetooth_devices();
-    let timestamp_str = current_time_str();
-    let ctx = ScanContext {
-        hid_devices,
-        bt_devices,
-        timestamp_str,
-    };
-    auto_discover_peripherals(&ctx)
+pub fn scan_discovered_new_devices() -> Vec<ScannedDevice> {
+    let all = scan_peripherals();
+    all.into_iter().filter(|d| !d.is_enabled).collect()
 }
 
 pub fn build_device_summary() -> String {

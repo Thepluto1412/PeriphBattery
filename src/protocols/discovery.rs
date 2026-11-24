@@ -1,25 +1,14 @@
 // src/protocols/discovery.rs
-// Tự động nhận diện thiết bị ngoại vi mới (Model, Hãng, Kiểu kết nối, Loại thiết bị, Pin)
+// Tự động nhận diện thiết bị ngoại vi, quét các giao thức pin và phân loại thứ tự
 
 use std::collections::{HashMap, HashSet};
-use crate::protocols::ScanContext;
+use crate::hid_util::DiscoveredDevice;
+use crate::protocols::atk_x1::{AtkX1DongleTransport, AtkX1WiredTransport};
+use crate::protocols::ds4::{Ds4BtTransport, Ds4WiredTransport};
+use crate::protocols::l30_pro::{L30ProBtTransport, L30ProDongleTransport};
+use crate::protocols::{DeviceTransport, ScanContext, ScannedDevice, TransportState};
 use crate::types::ConnectionType;
 use crate::ui::device_icon::DeviceKind;
-
-#[derive(Debug, Clone)]
-pub struct DiscoveredPeripheral {
-    pub display_name: String,
-    pub vendor: String,
-    pub model: String,
-    pub kind: DeviceKind,
-    pub connection: ConnectionType,
-    pub vid_pid: Option<(u16, u16)>,
-    pub mac: Option<String>,
-    pub percentage: Option<u8>,
-    pub is_charging: bool,
-    pub is_wired_direct: bool,
-    pub status_text: String,
-}
 
 /// Tra cứu tên hãng sản xuất từ Vendor ID (VID) phổ biến
 pub fn lookup_vendor_name(vid: u16) -> &'static str {
@@ -30,7 +19,7 @@ pub fn lookup_vendor_name(vid: u16) -> &'static str {
         0x1B1C => "Corsair",
         0x054C => "Sony",
         0x045E => "Microsoft",
-        0x373B => "ATK",
+        0x373B => "ATK / VGN",
         0x0D8C => "Attack Shark",
         0x0C45 => "Sonix",
         0x258A => "SinoWealth",
@@ -60,7 +49,7 @@ pub fn lookup_vendor_name(vid: u16) -> &'static str {
 }
 
 /// Kiểm tra xem thiết bị có phải linh kiện nội bộ laptop / hệ thống cần bỏ qua không
-fn is_internal_system_device(path: &str, vid: u16, _pid: u16) -> bool {
+pub fn is_internal_system_device(path: &str, vid: u16, _pid: u16) -> bool {
     let upper = path.to_uppercase();
     // Touchpad laptop (ELAN, Synaptics, ALPS)
     if upper.contains("ELAN") || upper.contains("SYNAPTICS") || upper.contains("ALPS") {
@@ -85,56 +74,110 @@ fn is_internal_system_device(path: &str, vid: u16, _pid: u16) -> bool {
     false
 }
 
-/// Kiểm tra xem thiết bị đã được xử lý bởi hồ sơ phần cứng chuyên dụng hoặc đã thêm vào hàng chờ chưa
-fn is_primary_or_custom_device(vid: u16, pid: u16, path: &str, custom_keys: &[(u16, u16)]) -> bool {
-    for &(cvid, cpid) in custom_keys {
-        if cvid == vid && cpid == pid {
-            return true;
+/// Tự động quét các giao thức pin cho một thiết bị ngoại vi vật lý
+fn probe_auto_battery_protocols(
+    vid: u16,
+    pid: u16,
+    kind: DeviceKind,
+    connection: ConnectionType,
+    ctx: &ScanContext,
+) -> (Option<u8>, bool, String) {
+    // 1. Giao thức ATK X1 / VGN
+    if vid == 0x373B {
+        let mut wired = AtkX1WiredTransport::new();
+        if let TransportState::Live(info) = wired.probe(ctx) {
+            crate::config::save_cached_battery("mouse", info.percentage);
+            let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
+            return (Some(info.percentage), info.is_charging, format!("{}%{} (Cáp USB)", info.percentage, chg));
+        }
+        let mut dongle = AtkX1DongleTransport::new();
+        match dongle.probe(ctx) {
+            TransportState::Live(info) => {
+                crate::config::save_cached_battery("mouse", info.percentage);
+                let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
+                return (Some(info.percentage), info.is_charging, format!("{}%{} (Dongle 2.4G)", info.percentage, chg));
+            }
+            TransportState::PresentNoBattery(reason) => {
+                if let Some(cached) = crate::config::load_cached_battery("mouse") {
+                    let st = if reason.contains("ngủ") || reason.contains("tạm nghỉ") || reason.contains("Sleep") {
+                        format!("{}% (Chuột tạm nghỉ)", cached)
+                    } else {
+                        format!("{}% (Dongle 2.4G)", cached)
+                    };
+                    return (Some(cached), false, st);
+                }
+            }
+            _ => {}
         }
     }
-    // ATK X1 Mouse
-    if vid == 0x373B && (pid == 0x10C9 || pid == 0x1106) {
-        return true;
+
+    // 2. Giao thức Sony DualShock 4
+    if vid == 0x054C {
+        let mut bt = Ds4BtTransport::new();
+        if let TransportState::Live(info) = bt.probe(ctx) {
+            let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
+            return (Some(info.percentage), info.is_charging, format!("{}%{} (Bluetooth)", info.percentage, chg));
+        }
+        let mut wired = Ds4WiredTransport::new();
+        if let TransportState::Live(info) = wired.probe(ctx) {
+            let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
+            return (Some(info.percentage), info.is_charging, format!("{}%{} (Cáp USB)", info.percentage, chg));
+        }
     }
-    // L30 Pro Headset Dongle
+
+    // 3. Giao thức Tai nghe L30 Pro
     if vid == 0x0D8C && pid == 0x0370 {
-        return true;
+        let mut dongle = L30ProDongleTransport::new();
+        if let TransportState::Live(info) = dongle.probe(ctx) {
+            let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
+            return (Some(info.percentage), info.is_charging, format!("{}%{} (Dongle 2.4G)", info.percentage, chg));
+        }
+        let mut bt = L30ProBtTransport::new();
+        if let TransportState::Live(info) = bt.probe(ctx) {
+            let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
+            return (Some(info.percentage), info.is_charging, format!("{}%{} (Bluetooth)", info.percentage, chg));
+        }
     }
-    // DualShock 4
-    if vid == 0x054C && (pid == 0x09CC || pid == 0x05C4) {
-        return true;
+
+    // 4. Tìm kiếm pin trong danh sách Windows Bluetooth DevNode Battery
+    let kw = match kind {
+        DeviceKind::Headset => vec!["HEADSET", "AUDIO", "HEADPHONE", "L30", "AIRPODS", "EARBUDS", "NOVA", "ARCTIS"],
+        DeviceKind::Mouse => vec!["MOUSE", "CHUỘT"],
+        DeviceKind::Gamepad => vec!["CONTROLLER", "GAMEPAD", "DUALSHOCK", "WIRELESS CONTROLLER", "XBOX"],
+        DeviceKind::Keyboard => vec!["KEYBOARD", "BÀN PHÍM"],
+    };
+    if let Some((pct, charging, _name)) = crate::protocols::bt_battery::find_bluetooth_battery(&ctx.bt_devices, &kw, None) {
+        let chg = if charging { " (Đang sạc ⚡)" } else { "" };
+        return (Some(pct), charging, format!("{}%{} (Bluetooth)", pct, chg));
     }
-    // Default keyboard profile
-    if vid == 0x0C45 && pid == 0x760A {
-        return true;
+
+    // 5. Nếu kết nối bằng Cáp USB trực tiếp và không phát hiện pin -> Cấp nguồn liên tục ⚡
+    if connection == ConnectionType::Wired {
+        return (None, true, "Cáp USB (Cấp nguồn trực tiếp ⚡)".to_string());
     }
-    // Bluetooth L30 PRO hoặc DualShock
-    let upper = path.to_uppercase();
-    if upper.contains("F41485FAF059") || upper.contains("E020F5050607") {
-        return true;
+
+    // 6. Mặc định cho Dongle 2.4G hoặc Bluetooth chưa đọc được pin
+    if connection == ConnectionType::Dongle24G {
+        (None, false, "Dongle 2.4G (Đang kết nối)".to_string())
+    } else {
+        (None, false, "Bluetooth (Đang kết nối)".to_string())
     }
-    false
 }
 
-/// Tự động quét và phân loại toàn bộ thiết bị ngoại vi mới cắm vào máy
-pub fn auto_discover_peripherals(ctx: &ScanContext) -> Vec<DiscoveredPeripheral> {
-    let mut discovered: Vec<DiscoveredPeripheral> = Vec::new();
+/// Tự động quét toàn bộ thiết bị ngoại vi vật lý đang cắm trên máy và nạp vào danh sách hàng chờ
+pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
+    let mut scanned_list: Vec<ScannedDevice> = Vec::new();
     let mut processed_keys: HashSet<(u16, u16)> = HashSet::new();
 
     let cfg = crate::config::AppConfig::load();
-    let custom_keys: Vec<(u16, u16)> = cfg.custom_devices.iter().map(|d| (d.vid, d.pid)).collect();
 
-    // 1. Phân tích các thiết bị HID
-    // Gom nhóm các interface HID theo (VID, PID) để nhận diện đúng 1 thiết bị vật lý
-    let mut hid_groups: HashMap<(u16, u16), Vec<&crate::hid_util::DiscoveredDevice>> = HashMap::new();
+    // 1. Gom nhóm các interface HID theo (VID, PID)
+    let mut hid_groups: HashMap<(u16, u16), Vec<&DiscoveredDevice>> = HashMap::new();
     for dev in &ctx.hid_devices {
         if dev.vid == 0 || dev.pid == 0 {
             continue;
         }
         if is_internal_system_device(&dev.path, dev.vid, dev.pid) {
-            continue;
-        }
-        if is_primary_or_custom_device(dev.vid, dev.pid, &dev.path, &custom_keys) {
             continue;
         }
         hid_groups.entry((dev.vid, dev.pid)).or_default().push(dev);
@@ -143,7 +186,8 @@ pub fn auto_discover_peripherals(ctx: &ScanContext) -> Vec<DiscoveredPeripheral>
     for ((vid, pid), interfaces) in hid_groups {
         processed_keys.insert((vid, pid));
 
-        // Thu thập chuỗi tên từ các interface
+        let id = format!("{:04X}_{:04X}", vid, pid);
+
         let mut product_name = None;
         let mut mfg_name = None;
         let mut is_mouse = false;
@@ -161,14 +205,13 @@ pub fn auto_discover_peripherals(ctx: &ScanContext) -> Vec<DiscoveredPeripheral>
                 mfg_name = iface.manufacturer_string.clone();
             }
 
-            // Phân tích Usage Page & Usage
             match (iface.usage_page, iface.usage) {
                 (0x01, 0x02) | (0x01, 0x01) => is_mouse = true,
                 (0x01, 0x06) | (0x01, 0x07) => is_keyboard = true,
                 (0x01, 0x04) | (0x01, 0x05) => is_gamepad = true,
                 (0x0B, _) | (0x0C, 0x01) => {
-                    // Consumer control / Audio
-                    if iface.path.to_uppercase().contains("AUDIO") || iface.path.to_uppercase().contains("HEADSET") {
+                    let p = iface.path.to_uppercase();
+                    if p.contains("AUDIO") || p.contains("HEADSET") || p.contains("L30") {
                         is_headset = true;
                     }
                 }
@@ -179,53 +222,58 @@ pub fn auto_discover_peripherals(ctx: &ScanContext) -> Vec<DiscoveredPeripheral>
             if path_upper.contains("BTH") || path_upper.contains("{00001124") {
                 is_bluetooth = true;
             }
-            if path_upper.contains("COL0") || interfaces.len() > 2 {
-                // Thiết bị composite nhiều collection thường là dongle không dây (Receiver)
+            if (vid == 0x373B && pid == 0x10C9) || (vid == 0x0D8C && pid == 0x0370) || (vid == 0x046D && pid == 0xC54D) || (vid == 0x1038 && pid == 0x12E0) {
                 is_dongle = true;
             }
         }
 
-        // Tên hãng
         let vendor = mfg_name.unwrap_or_else(|| lookup_vendor_name(vid).to_string());
-
-        // Tên model
-        let model = product_name.unwrap_or_else(|| {
-            format!("{} ({:04X}:{:04X})", vendor, vid, pid)
+        let default_model = product_name.unwrap_or_else(|| {
+            // Tên mặc định gợi nhớ nếu là phần cứng quen thuộc
+            if vid == 0x373B && (pid == 0x10C9 || pid == 0x1106) {
+                "Chuột ATK X1".to_string()
+            } else if vid == 0x0D8C && pid == 0x0370 {
+                "Tai nghe L30 Pro".to_string()
+            } else if vid == 0x054C && (pid == 0x09CC || pid == 0x05C4) {
+                "Tay cầm DualShock 4".to_string()
+            } else if vid == 0x0C45 && pid == 0x760A {
+                "Bàn phím Gaming".to_string()
+            } else {
+                format!("{} ({:04X}:{:04X})", vendor, vid, pid)
+            }
         });
 
-        let model_upper = model.to_uppercase();
+        let model_upper = default_model.to_uppercase();
         if model_upper.contains("RECEIVER") || model_upper.contains("DONGLE") || model_upper.contains("WIRELESS") {
             is_dongle = true;
         }
-        if model_upper.contains("MOUSE") || model_upper.contains("CHUỘT") {
+        if model_upper.contains("MOUSE") || model_upper.contains("CHUỘT") || (vid == 0x373B) {
             is_mouse = true;
         }
-        if model_upper.contains("KEYBOARD") || model_upper.contains("BÀN PHÍM") {
+        if model_upper.contains("KEYBOARD") || model_upper.contains("BÀN PHÍM") || (vid == 0x0C45 && pid == 0x760A) {
             is_keyboard = true;
         }
-        if model_upper.contains("CONTROLLER") || model_upper.contains("GAMEPAD") {
+        if model_upper.contains("CONTROLLER") || model_upper.contains("GAMEPAD") || (vid == 0x054C) {
             is_gamepad = true;
         }
-        if model_upper.contains("HEADSET") || model_upper.contains("HEADPHONE") || model_upper.contains("TAI NGHE") {
+        if model_upper.contains("HEADSET") || model_upper.contains("HEADPHONE") || model_upper.contains("TAI NGHE") || (vid == 0x0D8C && pid == 0x0370) {
             is_headset = true;
         }
 
-        // Xác định loại thiết bị (Ưu tiên: Chuột > Bàn phím > Tay cầm > Tai nghe)
-        let kind = if is_mouse {
+        // Ưu tiên phân loại: Chuột (0) -> Tai nghe (1) -> Bàn phím (2) -> Tay cầm (3)
+        let mut kind = if is_mouse {
             DeviceKind::Mouse
+        } else if is_headset {
+            DeviceKind::Headset
         } else if is_keyboard {
             DeviceKind::Keyboard
         } else if is_gamepad {
             DeviceKind::Gamepad
-        } else if is_headset {
-            DeviceKind::Headset
         } else {
-            // Mặc định dựa trên các dấu hiệu
             DeviceKind::Mouse
         };
 
-        // Xác định kiểu kết nối
-        let connection = if is_bluetooth {
+        let mut connection = if is_bluetooth {
             ConnectionType::Bluetooth
         } else if is_dongle {
             ConnectionType::Dongle24G
@@ -233,83 +281,137 @@ pub fn auto_discover_peripherals(ctx: &ScanContext) -> Vec<DiscoveredPeripheral>
             ConnectionType::Wired
         };
 
-        // Trạng thái nguồn và pin
-        let is_wired_direct = connection == ConnectionType::Wired;
-        let status_text = match connection {
-            ConnectionType::Wired => "Cáp USB (Cấp nguồn trực tiếp ⚡)".to_string(),
-            ConnectionType::Dongle24G => "Dongle 2.4G (Đang kết nối)".to_string(),
-            ConnectionType::Bluetooth => "Bluetooth (Đang kết nối)".to_string(),
-        };
+        let mut display_name = default_model;
 
-        let display_name = format!("{} {}", vendor, model);
+        // Áp dụng tùy chỉnh sửa thông tin của người dùng nếu có (Yêu cầu 5)
+        let mut is_enabled = cfg.is_device_enabled(&id);
+        if let Some(setting) = cfg.get_device_setting(&id) {
+            if let Some(custom_name) = &setting.custom_name {
+                display_name = custom_name.clone();
+            }
+            if let Some(custom_kind_str) = &setting.custom_kind {
+                kind = DeviceKind::from_str_lossy(custom_kind_str);
+            }
+            if let Some(custom_conn_str) = &setting.custom_conn {
+                if custom_conn_str.contains("Dongle") {
+                    connection = ConnectionType::Dongle24G;
+                } else if custom_conn_str.contains("Bluetooth") {
+                    connection = ConnectionType::Bluetooth;
+                } else if custom_conn_str.contains("Cáp") || custom_conn_str.contains("Wired") {
+                    connection = ConnectionType::Wired;
+                }
+            }
+            is_enabled = setting.enabled;
+        }
 
-        discovered.push(DiscoveredPeripheral {
-            display_name,
+        // Tự động quét các giao thức pin (Yêu cầu 4)
+        let (pct, charging, status_text) = probe_auto_battery_protocols(vid, pid, kind, connection, ctx);
+
+        scanned_list.push(ScannedDevice {
+            id,
+            name: display_name,
             vendor,
-            model,
             kind,
-            connection,
-            vid_pid: Some((vid, pid)),
-            mac: None,
-            percentage: None,
-            is_charging: is_wired_direct,
-            is_wired_direct,
+            is_connected: true,
             status_text,
+            percentage: pct,
+            is_charging: charging,
+            is_stale: false,
+            connection_type: Some(connection),
+            vid_pid: Some((vid, pid)),
+            last_updated: ctx.timestamp_str.clone(),
+            is_enabled,
         });
     }
 
-    // 2. Phân tích các thiết bị Bluetooth kết nối trong danh sách BtDeviceInfo
+    // 2. Phân tích các thiết bị Bluetooth từ Windows Bluetooth Stack
     for bt in &ctx.bt_devices {
         if !bt.is_connected {
             continue;
         }
         let name_upper = bt.name.to_uppercase();
-        // Bỏ qua thiết bị chính đã có hồ sơ
-        if name_upper.contains("L30") || name_upper.contains("DUALSHOCK") || name_upper.contains("WIRELESS CONTROLLER") || name_upper.contains("ATK") {
-            continue;
-        }
-        // Bỏ qua các enumerator hệ thống
         if name_upper.contains("BLUETOOTH ENUMERATOR") || name_upper.contains("RADIO") {
             continue;
         }
 
-        let is_audio = name_upper.contains("AVRCP") || name_upper.contains("AUDIO") || name_upper.contains("HEADSET") || name_upper.contains("KOVIT") || name_upper.contains("AIRPODS");
+        let id = if !bt.mac.is_empty() {
+            format!("BT_{}", bt.mac.replace(':', ""))
+        } else {
+            format!("BT_{}", bt.name.replace(' ', "_"))
+        };
+
+        // Tránh trùng lặp nếu HID ở trên đã phát hiện qua Bluetooth HID
+        if scanned_list.iter().any(|d| d.id == id || d.name.eq_ignore_ascii_case(&bt.name)) {
+            continue;
+        }
+
+        let is_audio = name_upper.contains("AVRCP") || name_upper.contains("AUDIO") || name_upper.contains("HEADSET") || name_upper.contains("L30") || name_upper.contains("AIRPODS");
         let is_kb = name_upper.contains("KEYBOARD") || name_upper.contains("BÀN PHÍM");
         let is_mouse = name_upper.contains("MOUSE") || name_upper.contains("CHUỘT");
-        let is_gamepad = name_upper.contains("CONTROLLER") || name_upper.contains("GAMEPAD") || name_upper.contains("JOYSTICK");
+        let is_gamepad = name_upper.contains("CONTROLLER") || name_upper.contains("GAMEPAD") || name_upper.contains("DUALSHOCK");
 
-        let kind = if is_mouse {
+        let mut kind = if is_mouse {
             DeviceKind::Mouse
+        } else if is_audio {
+            DeviceKind::Headset
         } else if is_kb {
             DeviceKind::Keyboard
         } else if is_gamepad {
             DeviceKind::Gamepad
-        } else if is_audio {
-            DeviceKind::Headset
         } else {
             DeviceKind::Headset
         };
 
-        let status_text = if let Some(pct) = bt.battery_percent {
-            format!("{}% (Bluetooth)", pct)
+        let mut display_name = bt.name.clone();
+        let connection = ConnectionType::Bluetooth;
+        let mut is_enabled = cfg.is_device_enabled(&id);
+
+        if let Some(setting) = cfg.get_device_setting(&id) {
+            if let Some(custom_name) = &setting.custom_name {
+                display_name = custom_name.clone();
+            }
+            if let Some(custom_kind_str) = &setting.custom_kind {
+                kind = DeviceKind::from_str_lossy(custom_kind_str);
+            }
+            is_enabled = setting.enabled;
+        }
+
+        let (pct, charging, status_text) = if let Some(p) = bt.battery_percent {
+            (Some(p), false, format!("{}% (Bluetooth)", p))
         } else {
-            "Bluetooth (Đang kết nối)".to_string()
+            (None, false, "Bluetooth (Đang kết nối)".to_string())
         };
 
-        discovered.push(DiscoveredPeripheral {
-            display_name: bt.name.clone(),
+        scanned_list.push(ScannedDevice {
+            id,
+            name: display_name,
             vendor: "Bluetooth".to_string(),
-            model: bt.name.clone(),
             kind,
-            connection: ConnectionType::Bluetooth,
-            vid_pid: None,
-            mac: if !bt.mac.is_empty() { Some(bt.mac.clone()) } else { None },
-            percentage: bt.battery_percent,
-            is_charging: false,
-            is_wired_direct: false,
+            is_connected: true,
             status_text,
+            percentage: pct,
+            is_charging: charging,
+            is_stale: false,
+            connection_type: Some(connection),
+            vid_pid: None,
+            last_updated: ctx.timestamp_str.clone(),
+            is_enabled,
         });
     }
 
-    discovered
+    // 3. Sắp xếp danh sách thiết bị theo Yêu cầu 7:
+    // Thứ tự hiển thị: 0. Chuột -> 1. Tai nghe -> 2. Bàn phím -> 3. Tay cầm
+    scanned_list.sort_by(|a, b| {
+        let order_a = a.kind.sort_order();
+        let order_b = b.kind.sort_order();
+        if order_a != order_b {
+            return order_a.cmp(&order_b);
+        }
+        if a.is_connected != b.is_connected {
+            return b.is_connected.cmp(&a.is_connected);
+        }
+        a.name.cmp(&b.name)
+    });
+
+    scanned_list
 }

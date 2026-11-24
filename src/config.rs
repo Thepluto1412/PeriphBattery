@@ -2,13 +2,11 @@ use std::fs;
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct CustomDeviceEntry {
-    pub id: String, // vd "1038_12e0"
-    pub name: String,
-    pub kind: String, // "mouse", "headset", "gamepad", "keyboard"
-    pub vid: u16,
-    pub pid: u16,
-    pub connection: String,
+pub struct DeviceSetting {
+    pub id: String,                    // vd "373B_10C9", "0D8C_0370", "054C_09CC", "0C45_760A", "1038_12E0", etc.
+    pub custom_name: Option<String>,
+    pub custom_kind: Option<String>,   // "mouse", "headset", "keyboard", "gamepad"
+    pub custom_conn: Option<String>,
     pub enabled: bool,
 }
 
@@ -19,8 +17,7 @@ pub struct AppConfig {
     pub low_battery_warning: bool,
     pub hide_disconnected: bool,
     pub promote_registry: bool,
-    pub disabled_devices: Vec<String>,
-    pub custom_devices: Vec<CustomDeviceEntry>,
+    pub devices: Vec<DeviceSetting>,
 }
 
 impl Default for AppConfig {
@@ -31,8 +28,7 @@ impl Default for AppConfig {
             low_battery_warning: true,
             hide_disconnected: false,
             promote_registry: false,
-            disabled_devices: Vec::new(),
-            custom_devices: Vec::new(),
+            devices: Vec::new(),
         }
     }
 }
@@ -52,28 +48,61 @@ pub fn get_config_path() -> PathBuf {
 }
 
 impl AppConfig {
-    pub fn is_device_enabled(&self, name: &str) -> bool {
-        !self.disabled_devices.iter().any(|d| d.eq_ignore_ascii_case(name))
-    }
-
-    pub fn set_device_enabled(&mut self, name: &str, enabled: bool) {
-        if enabled {
-            self.disabled_devices.retain(|d| !d.eq_ignore_ascii_case(name));
-        } else if !self.disabled_devices.iter().any(|d| d.eq_ignore_ascii_case(name)) {
-            self.disabled_devices.push(name.to_string());
-        }
-    }
-
-    pub fn add_custom_device(&mut self, entry: CustomDeviceEntry) {
-        if let Some(existing) = self.custom_devices.iter_mut().find(|d| d.id == entry.id) {
-            existing.enabled = true;
+    pub fn is_device_enabled(&self, id: &str) -> bool {
+        if let Some(dev) = self.devices.iter().find(|d| d.id.eq_ignore_ascii_case(id)) {
+            dev.enabled
         } else {
-            self.custom_devices.push(entry);
+            // Mặc định tích chọn cho 4 thiết bị phần cứng phổ biến ban đầu
+            id.eq_ignore_ascii_case("373B_10C9")
+                || id.eq_ignore_ascii_case("373B_1106")
+                || id.eq_ignore_ascii_case("0D8C_0370")
+                || id.eq_ignore_ascii_case("054C_09CC")
+                || id.eq_ignore_ascii_case("054C_05C4")
+                || id.eq_ignore_ascii_case("0C45_760A")
+                || id.to_uppercase().contains("F41485FAF059")
         }
     }
 
-    pub fn remove_custom_device(&mut self, id: &str) {
-        self.custom_devices.retain(|d| d.id != id);
+    pub fn set_device_enabled(&mut self, id: &str, enabled: bool) {
+        if let Some(dev) = self.devices.iter_mut().find(|d| d.id.eq_ignore_ascii_case(id)) {
+            dev.enabled = enabled;
+        } else {
+            self.devices.push(DeviceSetting {
+                id: id.to_string(),
+                custom_name: None,
+                custom_kind: None,
+                custom_conn: None,
+                enabled,
+            });
+        }
+    }
+
+    pub fn get_device_setting(&self, id: &str) -> Option<&DeviceSetting> {
+        self.devices.iter().find(|d| d.id.eq_ignore_ascii_case(id))
+    }
+
+    pub fn update_device_info(
+        &mut self,
+        id: &str,
+        name: Option<String>,
+        kind: Option<String>,
+        conn: Option<String>,
+        enabled: Option<bool>,
+    ) {
+        if let Some(dev) = self.devices.iter_mut().find(|d| d.id.eq_ignore_ascii_case(id)) {
+            if name.is_some() { dev.custom_name = name; }
+            if kind.is_some() { dev.custom_kind = kind; }
+            if conn.is_some() { dev.custom_conn = conn; }
+            if let Some(en) = enabled { dev.enabled = en; }
+        } else {
+            self.devices.push(DeviceSetting {
+                id: id.to_string(),
+                custom_name: name,
+                custom_kind: kind,
+                custom_conn: conn,
+                enabled: enabled.unwrap_or(true),
+            });
+        }
     }
 
     pub fn load() -> Self {
@@ -106,38 +135,27 @@ impl AppConfig {
                         "promote_registry" => {
                             cfg.promote_registry = val == "true" || val == "1";
                         }
-                        "disabled_devices" => {
-                            cfg.disabled_devices = val
-                                .split(',')
-                                .map(|s| s.trim().to_string())
-                                .filter(|s| !s.is_empty())
-                                .collect();
-                        }
-                        "custom_devices" => {
-                            // Định dạng: id|name|kind|vid_hex|pid_hex|connection|enabled;...
+                        "device_settings" => {
+                            // Định dạng: id|custom_name|custom_kind|custom_conn|enabled;...
                             let mut list = Vec::new();
                             for item in val.split(';') {
                                 let parts: Vec<&str> = item.split('|').collect();
-                                if parts.len() >= 7 {
+                                if parts.len() >= 5 {
                                     let id = parts[0].trim().to_string();
-                                    let name = parts[1].trim().to_string();
-                                    let kind = parts[2].trim().to_string();
-                                    let vid = u16::from_str_radix(parts[3].trim(), 16).unwrap_or(0);
-                                    let pid = u16::from_str_radix(parts[4].trim(), 16).unwrap_or(0);
-                                    let connection = parts[5].trim().to_string();
-                                    let enabled = parts[6].trim() == "true" || parts[6].trim() == "1";
-                                    list.push(CustomDeviceEntry {
+                                    let custom_name = if parts[1].trim().is_empty() { None } else { Some(parts[1].trim().to_string()) };
+                                    let custom_kind = if parts[2].trim().is_empty() { None } else { Some(parts[2].trim().to_string()) };
+                                    let custom_conn = if parts[3].trim().is_empty() { None } else { Some(parts[3].trim().to_string()) };
+                                    let enabled = parts[4].trim() == "true" || parts[4].trim() == "1";
+                                    list.push(DeviceSetting {
                                         id,
-                                        name,
-                                        kind,
-                                        vid,
-                                        pid,
-                                        connection,
+                                        custom_name,
+                                        custom_kind,
+                                        custom_conn,
                                         enabled,
                                     });
                                 }
                             }
-                            cfg.custom_devices = list;
+                            cfg.devices = list;
                         }
                         _ => {}
                     }
@@ -153,19 +171,20 @@ impl AppConfig {
 
     pub fn save(&self) {
         let path = get_config_path();
-        let disabled_str = self.disabled_devices.join(",");
-        let custom_str: Vec<String> = self.custom_devices.iter().map(|d| {
-            format!("{}|{}|{}|{:04X}|{:04X}|{}|{}", d.id, d.name, d.kind, d.vid, d.pid, d.connection, d.enabled)
+        let dev_str: Vec<String> = self.devices.iter().map(|d| {
+            let name = d.custom_name.as_deref().unwrap_or("");
+            let kind = d.custom_kind.as_deref().unwrap_or("");
+            let conn = d.custom_conn.as_deref().unwrap_or("");
+            format!("{}|{}|{}|{}|{}", d.id, name, kind, conn, d.enabled)
         }).collect();
         let content = format!(
-            "# BatteryHub Configuration\npoll_interval_secs={}\nautostart={}\nlow_battery_warning={}\nhide_disconnected={}\npromote_registry={}\ndisabled_devices={}\ncustom_devices={}\n",
+            "# BatteryHub Configuration\npoll_interval_secs={}\nautostart={}\nlow_battery_warning={}\nhide_disconnected={}\npromote_registry={}\ndevice_settings={}\n",
             self.poll_interval_secs,
             self.autostart,
             self.low_battery_warning,
             self.hide_disconnected,
             self.promote_registry,
-            disabled_str,
-            custom_str.join(";")
+            dev_str.join(";")
         );
         let _ = fs::write(path, content);
     }

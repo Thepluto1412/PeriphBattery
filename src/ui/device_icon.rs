@@ -17,6 +17,31 @@ pub enum DeviceKind {
     Keyboard,
 }
 
+impl DeviceKind {
+    /// Thứ tự ưu tiên hiển thị: 0. Chuột -> 1. Tai nghe -> 2. Bàn phím -> 3. Tay cầm
+    pub fn sort_order(&self) -> usize {
+        match self {
+            DeviceKind::Mouse => 0,
+            DeviceKind::Headset => 1,
+            DeviceKind::Keyboard => 2,
+            DeviceKind::Gamepad => 3,
+        }
+    }
+
+    pub fn from_str_lossy(s: &str) -> Self {
+        let upper = s.to_uppercase();
+        if upper.contains("MOUSE") || upper.contains("CHUỘT") {
+            DeviceKind::Mouse
+        } else if upper.contains("HEADSET") || upper.contains("TAI NGHE") || upper.contains("AUDIO") || upper.contains("NOVA") {
+            DeviceKind::Headset
+        } else if upper.contains("KEYBOARD") || upper.contains("BÀN PHÍM") || upper.contains("PHÍM") {
+            DeviceKind::Keyboard
+        } else {
+            DeviceKind::Gamepad
+        }
+    }
+}
+
 impl std::fmt::Display for DeviceKind {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {

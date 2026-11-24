@@ -2,7 +2,7 @@
 
 use std::env;
 use battery_hub::debug_log::{log_debug, set_debug_enabled};
-use battery_hub::protocols::{build_device_summary, scan_once_detailed, TransportState};
+use battery_hub::protocols::{build_device_summary, scan_peripherals};
 use battery_hub::ui::settings::show_settings_window;
 use battery_hub::ui::tray::run_tray_app;
 
@@ -32,69 +32,30 @@ fn main() {
         }
         println!();
         println!("================================================================================");
-        println!("                   BATTERYHUB - SINGLE SCAN REPORT (--scan-once)                ");
+        println!("           BATTERYHUB - BÁO CÁO HÀNG CHỜ NGOẠI VI (--scan-once)                ");
         println!("================================================================================");
-
-        let details = scan_once_detailed();
-        for (dev_name, transports, chosen) in details {
-            println!("Thiết bị: {}", dev_name);
-            println!("  [Chi tiết các Transport]:");
-            for (t_name, t_kind, state) in transports {
-                let state_desc = match state {
-                    TransportState::NotPresent => "NotPresent (Không phát hiện)".to_string(),
-                    TransportState::PresentNoBattery(reason) => format!("PresentNoBattery ({})", reason),
-                    TransportState::Live(info) => format!(
-                        "Live ({}%, sạc: {}, {})",
-                        info.percentage,
-                        if info.is_charging { "Có" } else { "Không" },
-                        info.connection
-                    ),
-                };
-                println!("    • {:<12} ({:<10}) -> {}", t_name, format!("{}", t_kind), state_desc);
-            }
-
-            println!("  [Kết quả chọn đường]:");
-            let pct_str = match chosen.percentage {
-                Some(p) if chosen.is_stale => format!("{}% (pin cũ)", p),
-                Some(p) => format!("{}%", p),
-                None => "N/A".to_string(),
-            };
-            let conn_str = chosen.connection_type.map(|c| format!("{}", c)).unwrap_or_else(|| "Chưa kết nối".into());
-            println!("    -> Kết nối:    {}", if chosen.is_connected { "Đang kết nối" } else { "Ngắt kết nối" });
-            println!("    -> Chế độ:     {}", conn_str);
-            println!("    -> Mức pin:    {}", pct_str);
-            println!("    -> Đang sạc:   {}", if chosen.is_charging { "Có" } else { "Không" });
-            println!("    -> Trạng thái: {}", chosen.status_text);
-            println!("--------------------------------------------------------------------------------");
-        }
-
-        println!();
-        println!("================================================================================");
-        println!("                   TỰ ĐỘNG NHẬN DIỆN THIẾT BỊ NGOẠI VI MỚI                      ");
-        println!("================================================================================");
-        let new_devs = battery_hub::protocols::scan_discovered_new_devices();
-        if new_devs.is_empty() {
-            println!("Không phát hiện thêm thiết bị ngoại vi phụ nào ngoài danh sách chính.");
+        let queue_devs = scan_peripherals();
+        if queue_devs.is_empty() {
+            println!("Không phát hiện thiết bị ngoại vi nào.");
         } else {
-            for (idx, nd) in new_devs.iter().enumerate() {
+            for (idx, nd) in queue_devs.iter().enumerate() {
                 let hw_str = nd.vid_pid.map(|(v, p)| format!("VID: {:04X}, PID: {:04X}", v, p))
-                    .or_else(|| nd.mac.as_ref().map(|m| format!("MAC: {}", m)))
-                    .unwrap_or_else(|| "N/A".into());
+                    .unwrap_or_else(|| nd.id.clone());
                 let pct_str = nd.percentage.map(|p| format!("{}%", p))
-                    .unwrap_or_else(|| if nd.is_wired_direct { "Nguồn cáp USB ⚡".into() } else { "N/A".into() });
+                    .unwrap_or_else(|| "N/A".into());
+                let conn_str = nd.connection_type.map(|c| format!("{}", c)).unwrap_or_else(|| "N/A".into());
 
-                println!("Thiết bị #{}: {}", idx + 1, nd.display_name);
+                println!("Thiết bị #{}: {} [{}]", idx + 1, nd.name, nd.id);
                 println!("  -> Hãng SX:      {}", nd.vendor);
-                println!("  -> Model:        {}", nd.model);
                 println!("  -> Phân loại:    {}", nd.kind);
-                println!("  -> Kiểu kết nối: {}", nd.connection);
+                println!("  -> Kiểu kết nối: {}", conn_str);
                 println!("  -> Nhận diện:    {}", hw_str);
                 println!("  -> Mức pin:      {}", pct_str);
                 println!("  -> Trạng thái:   {}", nd.status_text);
+                println!("  -> Hiển thị:     {}", if nd.is_enabled { "Đã bật (Taskbar)" } else { "Đang chờ (Chưa bật)" });
                 println!("--------------------------------------------------------------------------------");
             }
         }
-
         println!("Hoàn thành quét đơn (--scan-once).");
         println!();
         return;

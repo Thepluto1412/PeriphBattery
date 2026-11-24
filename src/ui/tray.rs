@@ -447,6 +447,20 @@ fn build_tooltip(dev: &ScannedDevice) -> String {
 
 // ─── apply_devices — áp kết quả quét lên 3 icon tray ────────────────────────
 
+fn generate_device_guid(id: &str, kind: DeviceKind) -> [u8; 16] {
+    let mut guid = [0u8; 16];
+    guid[0] = 0xD4;
+    guid[1] = 0xC3;
+    guid[2] = 0xA2;
+    guid[3] = 0xB1;
+    guid[4] = kind.sort_order() as u8;
+    let bytes = id.as_bytes();
+    for (i, b) in bytes.iter().enumerate() {
+        guid[5 + (i % 11)] ^= b;
+    }
+    guid
+}
+
 unsafe fn apply_devices(state: &mut TrayAppState, devices: Vec<ScannedDevice>) {
     let cfg  = AppConfig::load();
     let hwnd = state.hwnd;
@@ -455,40 +469,18 @@ unsafe fn apply_devices(state: &mut TrayAppState, devices: Vec<ScannedDevice>) {
 
     state.last_devices = devices.clone();
 
-    // Đảm bảo đủ các entry (4 mặc định + các thiết bị mới được thêm)
-    if state.entries.is_empty() {
-        state.entries.push(new_entry(hwnd, 1, GUID_ATK_X1, DeviceKind::Mouse));
-        state.entries.push(new_entry(hwnd, 2, GUID_L30_PRO, DeviceKind::Headset));
-        state.entries.push(new_entry(hwnd, 3, GUID_DS4,     DeviceKind::Gamepad));
-        state.entries.push(new_entry(hwnd, 4, GUID_KEYBOARD,DeviceKind::Keyboard));
-    }
-
-    // Nếu có thêm thiết bị mới trong danh sách hiển thị
+    // Mở rộng entries theo số lượng thiết bị phát hiện được
     while state.entries.len() < devices.len() {
         let k = state.entries.len();
         let d = &devices[k];
-        let (vid, pid) = d.vid_pid.unwrap_or((0x1038, k as u16));
-        let guid: [u8; 16] = [
-            0xD4, 0xC3, 0xA2, 0xB1,
-            (vid & 0xFF) as u8, ((vid >> 8) & 0xFF) as u8,
-            (pid & 0xFF) as u8, ((pid >> 8) & 0xFF) as u8,
-            0x00, 0x05, 0x00, 0x00, 0x00, 0x00, 0x00, (k + 1) as u8,
-        ];
-        let kind = if d.name.contains("Tai nghe") || d.name.contains("Nova") || d.name.contains("Arctis") || d.name.contains("Headset") {
-            DeviceKind::Headset
-        } else if d.name.contains("Chuột") || d.name.contains("Mouse") {
-            DeviceKind::Mouse
-        } else if d.name.contains("Tay cầm") || d.name.contains("Gamepad") || d.name.contains("Controller") {
-            DeviceKind::Gamepad
-        } else {
-            DeviceKind::Keyboard
-        };
-        state.entries.push(new_entry(hwnd, (k + 1) as u32, guid, kind));
+        let guid = generate_device_guid(&d.id, d.kind);
+        state.entries.push(new_entry(hwnd, (k + 1) as u32, guid, d.kind));
     }
 
     for (i, d) in devices.iter().enumerate() {
         if i >= state.entries.len() { break; }
         let entry = &mut state.entries[i];
+        entry.kind = d.kind;
 
         // 1. Nếu thiết bị bị gỡ khỏi hàng chờ hiển thị (!d.is_enabled)
         if !d.is_enabled {
@@ -526,7 +518,7 @@ unsafe fn apply_devices(state: &mut TrayAppState, devices: Vec<ScannedDevice>) {
         let mut old_icon: HICON = null_mut();
         if changed_icon {
             old_icon      = entry.icon;
-            entry.icon    = create_device_icon(entry.kind, pct, charging, is_stale, icon_sz, dark);
+            entry.icon    = create_device_icon(d.kind, pct, charging, is_stale, icon_sz, dark);
             entry.last_pct      = pct;
             entry.last_charging = charging;
             entry.last_stale    = is_stale;
