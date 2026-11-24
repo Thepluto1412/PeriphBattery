@@ -1,0 +1,364 @@
+================================================================================
+                       BATTERYHUB - MULTI-MODE DEVICE PROBE                     
+================================================================================
+Label:     hid
+Timestamp: 2026-11-24 17:33:29.178
+
+================================================================================
+SECTION 1: CONNECTED HID DEVICES (via SetupAPI & Hid.dll)
+================================================================================
+--- [HID Device #1] ---------------------------------------------
+Path:                \\?\hid#vid_0c45&pid_760a&mi_01&col06#9&233e7b15&0&0005#{4d1e55b2-f16f-11cf-88cb-001111000030}\kbd
+InstanceId:          HID\VID_0C45&PID_760A&MI_01&COL06\9&233E7B15&0&0005
+Device Desc:         HID Keyboard Device
+Manufacturer:        (Standard keyboards)
+Hardware IDs:        ["HID\\VID_0C45&PID_760A&REV_0103&MI_01&Col06", "HID\\VID_0C45&PID_760A&MI_01&Col06", "HID\\VID_0C45&UP:0001_U:0006", "HID_DEVICE_SYSTEM_KEYBOARD", "HID_DEVICE_UP:0001_U:0006", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x0C45
+Extracted PID:       0x760A
+
+--- [HID Device #2] ---------------------------------------------
+Path:                \\?\hid#elan0515&col01#4&bced1d7&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\ELAN0515&COL01\4&BCED1D7&0&0000
+Device Desc:         ELAN I2C Filter Driver
+Manufacturer:        ELAN
+Hardware IDs:        ["HID\\VEN_ELAN&DEV_0515&Col01", "HID\\ELAN0515&Col01", "HID\\*ELAN0515&Col01", "HID\\VID_04F3&UP:0001_U:0002", "HID_DEVICE_SYSTEM_MOUSE", "HID_DEVICE_UP:0001_U:0002", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+
+--- [HID Device #3] ---------------------------------------------
+Path:                \\?\hid#vid_373b&pid_10c9&mi_00#8&61bfc85&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}\kbd
+InstanceId:          HID\VID_373B&PID_10C9&MI_00\8&61BFC85&0&0000
+Device Desc:         HID Keyboard Device
+Manufacturer:        (Standard keyboards)
+Hardware IDs:        ["HID\\VID_373B&PID_10C9&REV_0120&MI_00", "HID\\VID_373B&PID_10C9&MI_00", "HID\\VID_373B&UP:0001_U:0006", "HID_DEVICE_SYSTEM_KEYBOARD", "HID_DEVICE_UP:0001_U:0006", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x373B
+Extracted PID:       0x10C9
+
+--- [HID Device #4] ---------------------------------------------
+Path:                \\?\hid#elan0515&col02#4&bced1d7&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\ELAN0515&COL02\4&BCED1D7&0&0001
+Device Desc:         HID-compliant vendor-defined device
+Manufacturer:        (Standard system devices)
+Hardware IDs:        ["HID\\VEN_ELAN&DEV_0515&Col02", "HID\\ELAN0515&Col02", "HID\\*ELAN0515&Col02", "HID\\VID_04F3&UP:FF00_U:0001", "HID_DEVICE_UP:FF00_U:0001", "HID_DEVICE_UPR:FF00-FFFF", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+
+--- [HID Device #5] ---------------------------------------------
+Path:                \\?\hid#vid_0c45&pid_760a&mi_01&col04#9&233e7b15&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030}\kbd
+InstanceId:          HID\VID_0C45&PID_760A&MI_01&COL04\9&233E7B15&0&0003
+Device Desc:         HID Keyboard Device
+Manufacturer:        (Standard keyboards)
+Hardware IDs:        ["HID\\VID_0C45&PID_760A&REV_0103&MI_01&Col04", "HID\\VID_0C45&PID_760A&MI_01&Col04", "HID\\VID_0C45&UP:0001_U:0006", "HID_DEVICE_SYSTEM_KEYBOARD", "HID_DEVICE_UP:0001_U:0006", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x0C45
+Extracted PID:       0x760A
+
+--- [HID Device #6] ---------------------------------------------
+Path:                \\?\hid#vid_0d8c&pid_0370&mi_03&col01#9&df00d51&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\VID_0D8C&PID_0370&MI_03&COL01\9&DF00D51&0&0000
+Device Desc:         HID-compliant consumer control device
+Manufacturer:        Microsoft
+Hardware IDs:        ["HID\\VID_0D8C&PID_0370&REV_0100&MI_03&Col01", "HID\\VID_0D8C&PID_0370&MI_03&Col01", "HID\\VID_0D8C&UP:000C_U:0001", "HID_DEVICE_SYSTEM_CONSUMER", "HID_DEVICE_UP:000C_U:0001", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x0D8C
+Extracted PID:       0x0370
+
+--- [HID Device #7] ---------------------------------------------
+Path:                \\?\hid#elan0515&col03#4&bced1d7&0&0002#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\ELAN0515&COL03\4&BCED1D7&0&0002
+Device Desc:         HID-compliant touch pad
+Manufacturer:        (Standard system devices)
+Hardware IDs:        ["HID\\VEN_ELAN&DEV_0515&Col03", "HID\\ELAN0515&Col03", "HID\\*ELAN0515&Col03", "HID\\VID_04F3&UP:000D_U:0005", "HID_DEVICE_UP:000D_U:0005", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+
+--- [HID Device #8] ---------------------------------------------
+Path:                \\?\hid#vid_0d8c&pid_0370&mi_03&col02#9&df00d51&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\VID_0D8C&PID_0370&MI_03&COL02\9&DF00D51&0&0001
+Device Desc:         HID-compliant consumer control device
+Manufacturer:        Microsoft
+Hardware IDs:        ["HID\\VID_0D8C&PID_0370&REV_0100&MI_03&Col02", "HID\\VID_0D8C&PID_0370&MI_03&Col02", "HID\\VID_0D8C&UP:000C_U:0001", "HID_DEVICE_SYSTEM_CONSUMER", "HID_DEVICE_UP:000C_U:0001", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x0D8C
+Extracted PID:       0x0370
+
+--- [HID Device #9] ---------------------------------------------
+Path:                \\?\hid#vid_373b&pid_10c9&mi_01&col03#8&29f33a47&0&0002#{4d1e55b2-f16f-11cf-88cb-001111000030}\kbd
+InstanceId:          HID\VID_373B&PID_10C9&MI_01&COL03\8&29F33A47&0&0002
+Device Desc:         HID Keyboard Device
+Manufacturer:        (Standard keyboards)
+Hardware IDs:        ["HID\\VID_373B&PID_10C9&REV_0120&MI_01&Col03", "HID\\VID_373B&PID_10C9&MI_01&Col03", "HID\\VID_373B&UP:0001_U:0006", "HID_DEVICE_SYSTEM_KEYBOARD", "HID_DEVICE_UP:0001_U:0006", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x373B
+Extracted PID:       0x10C9
+
+--- [HID Device #10] ---------------------------------------------
+Path:                \\?\hid#vid_0c45&pid_760a&mi_00#9&98c2ad&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}\kbd
+InstanceId:          HID\VID_0C45&PID_760A&MI_00\9&98C2AD&0&0000
+Device Desc:         HID Keyboard Device
+Manufacturer:        (Standard keyboards)
+Hardware IDs:        ["HID\\VID_0C45&PID_760A&REV_0103&MI_00", "HID\\VID_0C45&PID_760A&MI_00", "HID\\VID_0C45&UP:0001_U:0006", "HID_DEVICE_SYSTEM_KEYBOARD", "HID_DEVICE_UP:0001_U:0006", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x0C45
+Extracted PID:       0x760A
+
+--- [HID Device #11] ---------------------------------------------
+Path:                \\?\hid#vid_373b&pid_10c9&mi_02#8&122fae02&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\VID_373B&PID_10C9&MI_02\8&122FAE02&0&0000
+Device Desc:         HID-compliant mouse
+Manufacturer:        Microsoft
+Hardware IDs:        ["HID\\VID_373B&PID_10C9&REV_0120&MI_02", "HID\\VID_373B&PID_10C9&MI_02", "HID\\VID_373B&UP:0001_U:0002", "HID_DEVICE_SYSTEM_MOUSE", "HID_DEVICE_UP:0001_U:0002", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x373B
+Extracted PID:       0x10C9
+
+--- [HID Device #12] ---------------------------------------------
+Path:                \\?\hid#elan0515&col04#4&bced1d7&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\ELAN0515&COL04\4&BCED1D7&0&0003
+Device Desc:         Microsoft Input Configuration Device
+Manufacturer:        Microsoft
+Hardware IDs:        ["HID\\VEN_ELAN&DEV_0515&Col04", "HID\\ELAN0515&Col04", "HID\\*ELAN0515&Col04", "HID\\VID_04F3&UP:000D_U:000E", "HID_DEVICE_UP:000D_U:000E", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+
+--- [HID Device #13] ---------------------------------------------
+Path:                \\?\hid#10251229#3&9d5d338&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\10251229\3&9D5D338&0&0000
+Device Desc:         HID-compliant wireless radio controls
+Manufacturer:        (Standard system devices)
+Hardware IDs:        ["HID\\VEN_1025&DEV_1229", "HID\\10251229", "HID\\*10251229", "HID\\VID_DEED&UP:0001_U:000C", "HID_DEVICE_UP:0001_U:000C", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+
+--- [HID Device #14] ---------------------------------------------
+Path:                \\?\hid#vid_373b&pid_10c9&mi_01&col01#8&29f33a47&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\VID_373B&PID_10C9&MI_01&COL01\8&29F33A47&0&0000
+Device Desc:         HID-compliant consumer control device
+Manufacturer:        Microsoft
+Hardware IDs:        ["HID\\VID_373B&PID_10C9&REV_0120&MI_01&Col01", "HID\\VID_373B&PID_10C9&MI_01&Col01", "HID\\VID_373B&UP:000C_U:0001", "HID_DEVICE_SYSTEM_CONSUMER", "HID_DEVICE_UP:000C_U:0001", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x373B
+Extracted PID:       0x10C9
+
+--- [HID Device #15] ---------------------------------------------
+Path:                \\?\hid#vid_0c45&pid_760a&mi_01&col01#9&233e7b15&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\VID_0C45&PID_760A&MI_01&COL01\9&233E7B15&0&0000
+Device Desc:         HID-compliant consumer control device
+Manufacturer:        Microsoft
+Hardware IDs:        ["HID\\VID_0C45&PID_760A&REV_0103&MI_01&Col01", "HID\\VID_0C45&PID_760A&MI_01&Col01", "HID\\VID_0C45&UP:000C_U:0001", "HID_DEVICE_SYSTEM_CONSUMER", "HID_DEVICE_UP:000C_U:0001", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x0C45
+Extracted PID:       0x760A
+
+--- [HID Device #16] ---------------------------------------------
+Path:                \\?\hid#vid_373b&pid_10c9&mi_01&col02#8&29f33a47&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\VID_373B&PID_10C9&MI_01&COL02\8&29F33A47&0&0001
+Device Desc:         HID-compliant system controller
+Manufacturer:        (Standard system devices)
+Hardware IDs:        ["HID\\VID_373B&PID_10C9&REV_0120&MI_01&Col02", "HID\\VID_373B&PID_10C9&MI_01&Col02", "HID\\VID_373B&UP:0001_U:0080", "HID_DEVICE_SYSTEM_CONTROL", "HID_DEVICE_UP:0001_U:0080", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x373B
+Extracted PID:       0x10C9
+
+--- [HID Device #17] ---------------------------------------------
+Path:                \\?\hid#vid_0c45&pid_760a&mi_01&col05#9&233e7b15&0&0004#{4d1e55b2-f16f-11cf-88cb-001111000030}\kbd
+InstanceId:          HID\VID_0C45&PID_760A&MI_01&COL05\9&233E7B15&0&0004
+Device Desc:         HID Keyboard Device
+Manufacturer:        (Standard keyboards)
+Hardware IDs:        ["HID\\VID_0C45&PID_760A&REV_0103&MI_01&Col05", "HID\\VID_0C45&PID_760A&MI_01&Col05", "HID\\VID_0C45&UP:0001_U:0006", "HID_DEVICE_SYSTEM_KEYBOARD", "HID_DEVICE_UP:0001_U:0006", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x0C45
+Extracted PID:       0x760A
+
+--- [HID Device #18] ---------------------------------------------
+Path:                \\?\hid#vid_0c45&pid_760a&mi_01&col02#9&233e7b15&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\VID_0C45&PID_760A&MI_01&COL02\9&233E7B15&0&0001
+Device Desc:         HID-compliant system controller
+Manufacturer:        (Standard system devices)
+Hardware IDs:        ["HID\\VID_0C45&PID_760A&REV_0103&MI_01&Col02", "HID\\VID_0C45&PID_760A&MI_01&Col02", "HID\\VID_0C45&UP:0001_U:0080", "HID_DEVICE_SYSTEM_CONTROL", "HID_DEVICE_UP:0001_U:0080", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x0C45
+Extracted PID:       0x760A
+
+--- [HID Device #19] ---------------------------------------------
+Path:                \\?\hid#vid_0c45&pid_760a&mi_01&col03#9&233e7b15&0&0002#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\VID_0C45&PID_760A&MI_01&COL03\9&233E7B15&0&0002
+Device Desc:         HID-compliant vendor-defined device
+Manufacturer:        (Standard system devices)
+Hardware IDs:        ["HID\\VID_0C45&PID_760A&REV_0103&MI_01&Col03", "HID\\VID_0C45&PID_760A&MI_01&Col03", "HID\\VID_0C45&UP:FFFF_U:0001", "HID_DEVICE_UP:FFFF_U:0001", "HID_DEVICE_UPR:FF00-FFFF", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x0C45
+Extracted PID:       0x760A
+
+--- [HID Device #20] ---------------------------------------------
+Path:                \\?\hid#vid_373b&pid_10c9&mi_01&col04#8&29f33a47&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\VID_373B&PID_10C9&MI_01&COL04\8&29F33A47&0&0003
+Device Desc:         HID-compliant vendor-defined device
+Manufacturer:        (Standard system devices)
+Hardware IDs:        ["HID\\VID_373B&PID_10C9&REV_0120&MI_01&Col04", "HID\\VID_373B&PID_10C9&MI_01&Col04", "HID\\VID_373B&UP:FF02_U:0002", "HID_DEVICE_UP:FF02_U:0002", "HID_DEVICE_UPR:FF00-FFFF", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x373B
+Extracted PID:       0x10C9
+
+--- [HID Device #21] ---------------------------------------------
+Path:                \\?\hid#vid_373b&pid_10c9&mi_01&col05#8&29f33a47&0&0004#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\VID_373B&PID_10C9&MI_01&COL05\8&29F33A47&0&0004
+Device Desc:         HID-compliant vendor-defined device
+Manufacturer:        (Standard system devices)
+Hardware IDs:        ["HID\\VID_373B&PID_10C9&REV_0120&MI_01&Col05", "HID\\VID_373B&PID_10C9&MI_01&Col05", "HID\\VID_373B&UP:FF02_U:0002", "HID_DEVICE_UP:FF02_U:0002", "HID_DEVICE_UPR:FF00-FFFF", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x373B
+Extracted PID:       0x10C9
+
+--- [HID Device #22] ---------------------------------------------
+Path:                \\?\hid#vid_373b&pid_10c9&mi_01&col06#8&29f33a47&0&0005#{4d1e55b2-f16f-11cf-88cb-001111000030}
+InstanceId:          HID\VID_373B&PID_10C9&MI_01&COL06\8&29F33A47&0&0005
+Device Desc:         HID-compliant vendor-defined device
+Manufacturer:        (Standard system devices)
+Hardware IDs:        ["HID\\VID_373B&PID_10C9&REV_0120&MI_01&Col06", "HID\\VID_373B&PID_10C9&MI_01&Col06", "HID\\VID_373B&UP:FF04_U:0002", "HID_DEVICE_UP:FF04_U:0002", "HID_DEVICE_UPR:FF00-FFFF", "HID_DEVICE"]
+DEVPKEY Connected:   YES
+Handle Open Mode:    Access Denied (Exclusive driver access)
+Extracted VID:       0x373B
+Extracted PID:       0x10C9
+
+Total HID interfaces enumerated: 22
+
+================================================================================
+SECTION 2: BLUETOOTH DEVNODES & PROPERTIES (via SetupAPI Device Properties)
+================================================================================
+--- [Enumerating: Bluetooth Class {E0CBF06C-...}] ---------------------------------------
+Node #1: InstanceId = USB\VID_0BDA&PID_886B\00E04C000001
+    Device Desc:       Realtek Bluetooth Adapter
+    Manufacturer:      Realtek Semiconductor Corp.
+    Hardware IDs:      ["USB\\VID_0BDA&PID_886B&REV_0000", "USB\\VID_0BDA&PID_886B"]
+    >>> IS CONNECTED:  YES <<<
+    [All Properties (97 keys)]:
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 2: String: "Realtek Bluetooth Adapter"
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 3: StringList: ["USB\\VID_0BDA&PID_886B&REV_0000", "USB\\VID_0BDA&PID_886B"]
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 4: StringList: ["USB\\COMPAT_VID_0BDA&Class_E0&SubClass_01&Prot_01", "USB\\COMPAT_VID_0BDA&Class_E0&SubClass_01", "USB\\COMPAT_VID_0BDA&Class_E0", "USB\\Class_E0&SubClass_01&Prot_01", "USB\\Class_E0&SubClass_01", "USB\\Class_E0"]
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 6: String: "BTHUSB"
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 9: String: "Bluetooth"
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 10: GUID: {E0CBF06C-CD8B-4647-BB8A-263B43F0F974}
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 11: String: "{e0cbf06c-cd8b-4647-bb8a-263b43f0f974}\0000"
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 12: UInt32: 0 (0x00000000)
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 13: String: "Realtek Semiconductor Corp."
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 15: String: "Port_#0004.Hub_#0001"
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 16: String: "\Device\USBPDO-7"
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 17: UInt32: 144 (0x00000090)
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 20: StringList: ["RtkBtFilter"]
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 21: GUID: {9D7DEBBC-C85D-11D1-9EB4-006008C3A19A}
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 22: UInt32: 15 (0x0000000F)
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 23: UInt32: 0 (0x00000000)
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 24: String: "USB"
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 30: UInt32: 4 (0x00000004)
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 32: Type 0x1003 [56 bytes]: 38 00 00 00 04 00 00 00 7F 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 01 00 00 00 03 00 00 00 03 00 00 00 03 00 00 00 03 00 00 00 04 00 00 00 05 00 00 00
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 33: UInt32: 1 (0x00000001)
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 34: UInt32: 1 (0x00000001)
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 36: UInt32: 0 (0x00000000)
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 38: GUID: {00000000-0000-0000-FFFF-FFFFFFFFFFFF}
+      Key {B725F130-47EF-101A-A5F1-02608C9EEBAC} pid 10: String: "Realtek Bluetooth Adapter"
+      Key {78C34FC8-104A-4ACA-9EA4-524D52996E57} pid 256: String: "USB\VID_0BDA&PID_886B\00E04C000001"
+      Key {4340A6C5-93FA-4706-972C-7B648008A5A7} pid 2: UInt32: 25174026 (0x0180200A)
+      Key {4340A6C5-93FA-4706-972C-7B648008A5A7} pid 3: UInt32: 0 (0x00000000)
+      Key {4340A6C5-93FA-4706-972C-7B648008A5A7} pid 8: String: "USB\ROOT_HUB30\5&25de3b22&0&0"
+      Key {4340A6C5-93FA-4706-972C-7B648008A5A7} pid 10: StringList: ["USB\\VID_0BDA&PID_9210\\MSFT30012345678944", "USB\\VID_373B&PID_10C9\\6&2d59bd5&0&2", "USB\\VID_04F3&PID_0C4F\\6&2d59bd5&0&3"]
+      Key {AFD97640-86A3-4210-B67C-289C41AABE55} pid 2: Boolean: FALSE
+      Key {8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C} pid 2: GUID: {00000000-0000-0000-FFFF-FFFFFFFFFFFF}
+      Key {540B947E-8B40-45BC-A8A2-6A0B894CBDA2} pid 5: Boolean: TRUE
+      Key {540B947E-8B40-45BC-A8A2-6A0B894CBDA2} pid 6: Boolean: FALSE
+      Key {83DA6326-97A6-4088-9453-A1923F573B29} pid 15: Boolean: TRUE
+      Key {540B947E-8B40-45BC-A8A2-6A0B894CBDA2} pid 16: Boolean: FALSE
+      Key {540B947E-8B40-45BC-A8A2-6A0B894CBDA2} pid 8: UInt32: 467520112 (0x1BDDCA70)
+      Key {8C7ED206-3F8A-4827-B3AB-AE9E1FAEFC6C} pid 4: Boolean: TRUE
+      Key {540B947E-8B40-45BC-A8A2-6A0B894CBDA2} pid 14: StringList: ["\\Driver\\BTHUSB", "\\Driver\\RtkBtFilter", "\\Driver\\ACPI", "\\Driver\\USBHUB3"]
+      Key {A8B865DD-2E3D-4094-AD97-E593A70C75D6} pid 26: Boolean: FALSE
+      Key {83DA6326-97A6-4088-9453-A1923F573B29} pid 23: StringList: ["RtkBtFilter"]
+      Key {3464F7A4-2444-40B1-980A-E0903CB6D912} pid 10: UInt32: 3 (0x00000003)
+      Key {540B947E-8B40-45BC-A8A2-6A0B894CBDA2} pid 4: String: "Bluetooth Radio"
+      Key {540B947E-8B40-45BC-A8A2-6A0B894CBDA2} pid 7: String: "oem14.inf:USB\VID_0BDA&PID_886B,RsBthFilter.NT"
+      Key {540B947E-8B40-45BC-A8A2-6A0B894CBDA2} pid 9: Type 0x1003 [20 bytes]: 81 00 00 00 00 00 00 00 68 0C 00 05 00 00 00 00 FF FF FF FF
+      Key {540B947E-8B40-45BC-A8A2-6A0B894CBDA2} pid 10: String: "\_SB.PCI0.GP17.XHC0.RHUB.PRT4"
+      Key {80497100-8C73-48B9-AAD9-CE387E19C56E} pid 6: UInt32: 0 (0x00000000)
+      Key {83DA6326-97A6-4088-9453-A1923F573B29} pid 3: String: "oem14.inf:a9e8526e257da82a:RsBthFilter.NT:1.9.1046.3001:USB\VID_0BDA&PID_886B"
+      Key {83DA6326-97A6-4088-9453-A1923F573B29} pid 4: String: "bth.inf:6d0a8338b614ca34:BthUsbGeneric.NT:10.0.26100.10068:USB\Class_E0&SubClass_01&Prot_01"
+      Key {83DA6326-97A6-4088-9453-A1923F573B29} pid 10: String: "USB\ROOT_HUB30\5&25de3b22&0&0"
+      Key {83DA6326-97A6-4088-9453-A1923F573B29} pid 25: UInt32: 0 (0x00000000)
+      Key {83DA6326-97A6-4088-9453-A1923F573B29} pid 26: Type 0x1003 [1 bytes]: 00
+      Key {83DA6326-97A6-4088-9453-A1923F573B29} pid 100: Type 0x0010 [8 bytes]: B0 AC 97 73 A7 7A DD 01
+      Key {83DA6326-97A6-4088-9453-A1923F573B29} pid 101: Type 0x0010 [8 bytes]: C9 71 1F 5B A7 7A DD 01
+      Key {83DA6326-97A6-4088-9453-A1923F573B29} pid 102: Type 0x0010 [8 bytes]: E2 23 6D 8A 19 7B DD 01
+      Key {8DBC9C86-97A9-4BFF-9BC6-BFE95D3E6DAD} pid 2: String: "{00000000-0000-0000-ffff-ffffffffffff}\0000\6"
+      Key {8DBC9C86-97A9-4BFF-9BC6-BFE95D3E6DAD} pid 3: UInt32: 0 (0x00000000)
+      Key {8DBC9C86-97A9-4BFF-9BC6-BFE95D3E6DAD} pid 4: UInt32: 6 (0x00000006)
+      Key {8DBC9C86-97A9-4BFF-9BC6-BFE95D3E6DAD} pid 5: UInt32: 0 (0x00000000)
+      Key {8DBC9C86-97A9-4BFF-9BC6-BFE95D3E6DAD} pid 6: UInt32: 0 (0x00000000)
+      Key {8DBC9C86-97A9-4BFF-9BC6-BFE95D3E6DAD} pid 13: UInt32: 0 (0x00000000)
+      Key {8DBC9C86-97A9-4BFF-9BC6-BFE95D3E6DAD} pid 15: UInt32: 1 (0x00000001)
+      Key {8DBC9C86-97A9-4BFF-9BC6-BFE95D3E6DAD} pid 16: Boolean: FALSE
+      Key {A45C254E-DF1C-4EFD-8020-67D146A850E0} pid 37: StringList: ["PCIROOT(0)#PCI(0801)#PCI(0003)#USBROOT(0)#USB(4)", "ACPI(_SB_)#ACPI(PCI0)#ACPI(GP17)#ACPI(XHC0)#ACPI(RHUB)#ACPI(PRT4)"]
+      Key {A8B865DD-2E3D-4094-AD97-E593A70C75D6} pid 2: Type 0x0010 [8 bytes]: 00 80 5B 4B FF 2C D8 01
+      Key {A8B865DD-2E3D-4094-AD97-E593A70C75D6} pid 3: String: "1.9.1046.3001"
+      Key {A8B865DD-2E3D-4094-AD97-E593A70C75D6} pid 4: String: "Realtek Bluetooth Adapter"
+      Key {A8B865DD-2E3D-4094-AD97-E593A70C75D6} pid 5: String: "oem14.inf"
+      Key {A8B865DD-2E3D-4094-AD97-E593A70C75D6} pid 6: String: "RsBthFilter.NT"
+      Key {A8B865DD-2E3D-4094-AD97-E593A70C75D6} pid 8: String: "USB\VID_0BDA&PID_886B"
+      Key {A8B865DD-2E3D-4094-AD97-E593A70C75D6} pid 9: String: "Realtek Semiconductor Corp."
+      Key {A8B865DD-2E3D-4094-AD97-E593A70C75D6} pid 14: UInt32: 16711681 (0x00FF0001)
+      Key {A8B865DD-2E3D-4094-AD97-E593A70C75D6} pid 16: StringList: ["bth.inf", "pci.inf"]
+      Key {A8B865DD-2E3D-4094-AD97-E593A70C75D6} pid 33: StringList: ["RtkBtManServ"]
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 1: Type 0x0009 [8 bytes]: B4 07 4E 9D 2F 9C 00 00
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 2: Type 0x0005 [2 bytes]: 5D 00
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 3: Type 0x0009 [8 bytes]: FF FF FF FE DB FD 7B 87
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 4: Byte: 11 (0x0B)
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 5: Type 0x0005 [2 bytes]: 10 6F
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 6: Byte: 11 (0x0B)
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 7: Type 0x0005 [2 bytes]: B7 DF
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 8: Type 0x0009 [8 bytes]: 3F 00 00 00 00 00 00 00
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 9: Boolean: TRUE
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 10: Boolean: TRUE
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 11: Boolean: FALSE
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 12: Boolean: TRUE
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 13: Boolean: TRUE
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 14: UInt32: 0 (0x00000000)
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 15: Boolean: TRUE
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 16: Boolean: FALSE
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 17: Type 0x0005 [2 bytes]: 1F 00
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 18: Boolean: TRUE
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 19: Boolean: TRUE
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 20: Boolean: FALSE
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 21: Boolean: TRUE
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 22: Type 0x0009 [8 bytes]: FD 5F 66 3C 00 00 00 00
+      Key {A92F26CA-EDA7-4B1D-9DB2-27B68AA5A2EB} pid 23: Boolean: FALSE
+      Key {B5A825B8-3907-40B5-ABCA-8451E2453D5F} pid 3: UInt32: 1 (0x00000001)
+
+Total nodes in Bluetooth Class {E0CBF06C-...}: 1
+
+--- [Enumerating: BTHENUM Enumerator] ---------------------------------------
+Total nodes in BTHENUM Enumerator: 0
+
+--- [Enumerating: BTHLE (Low Energy) Enumerator] ---------------------------------------
+Total nodes in BTHLE (Low Energy) Enumerator: 0
+
+================================================================================
+SECTION 3: PAIRED / CONNECTED BLUETOOTH DEVICES (via Bluetooth APIs)
+================================================================================
+No Bluetooth devices returned or radio disabled (error: 5)
+

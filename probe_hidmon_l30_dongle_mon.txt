@@ -1,0 +1,29 @@
+HIDMON VID=0D8C PID=0370 col=None duration=3s label=l30_dongle_mon
+Timestamp: 2026-11-24 17:22:26.620
+
+ATK Hub/software running: YES (có thể giữ exclusive access)
+
+Tìm thấy 2 interface(s) cho 0D8C:0370
+
+━━━ Interface: \\?\hid#vid_0d8c&pid_0370&mi_03&col01#9&df00d51&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030} ━━━
+  UsagePage=0x000C Usage=0x0001 In=3B Out=0B Feat=0B
+  [A] HidD_SetOutputReport cmd=[08, 04, 00, 00]
+  [A] SetOutputReport -> FAILED (Win32=1)
+  [B] WriteFile timeout=80ms -> FAILED Win32=1
+  [B] WriteFile timeout=300ms -> FAILED Win32=1
+  [B] WriteFile timeout=1000ms -> FAILED Win32=1
+  [C] Thử HidD_GetFeature ID 0..=32...
+  [D] Passive listen 3s...
+  [D] Tổng report nhận được: 0
+
+━━━ Interface: \\?\hid#vid_0d8c&pid_0370&mi_03&col02#9&df00d51&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030} ━━━
+  UsagePage=0x000C Usage=0x0001 In=32B Out=32B Feat=32B
+  [A] HidD_SetOutputReport cmd=[08, 04, 00, 00]
+  [A] SetOutputReport -> FAILED (Win32=87)
+  [B] WriteFile timeout=80ms -> FAILED Win32=87
+  [B] WriteFile timeout=300ms -> FAILED Win32=87
+  [B] WriteFile timeout=1000ms -> FAILED Win32=87
+  [C] Thử HidD_GetFeature ID 0..=32...
+  [D] Passive listen 3s...
+  [D] Tổng report nhận được: 0
+

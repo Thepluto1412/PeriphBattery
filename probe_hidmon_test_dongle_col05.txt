@@ -1,0 +1,21 @@
+HIDMON VID=373B PID=10C9 col=Some("col05") duration=3s label=test_dongle_col05
+Timestamp: 2026-11-24 17:21:21.772
+
+ATK Hub/software running: YES (có thể giữ exclusive access)
+
+Tìm thấy 1 interface(s) cho 373B:10C9
+
+━━━ Interface: \\?\hid#vid_373b&pid_10c9&mi_01&col05#8&29f33a47&0&0004#{4d1e55b2-f16f-11cf-88cb-001111000030} ━━━
+  UsagePage=0xFF02 Usage=0x0002 In=17B Out=17B Feat=0B
+  [A] HidD_SetOutputReport cmd=[08, 04, 00, 00]
+  [A] SetOutputReport -> OK (Win32=0)
+  [B] WriteFile timeout=80ms -> OK pending (17 bytes, waited <80ms)
+  [B] WriteFile timeout=300ms -> OK pending (17 bytes, waited <300ms)
+  [B] WriteFile timeout=1000ms -> OK pending (17 bytes, waited <1000ms)
+  [C] Thử HidD_GetFeature ID 0..=32...
+  [D] Passive listen 3s...
+  [D] +3ms report#1 n=17 hex=[08, 04, 00, 00, 00, 02, 5F, 00, 0F, F3, 00, 00, 00, 00, 00, 00, E6]
+  [D] +9ms report#2 n=17 hex=[08, 04, 00, 00, 00, 02, 5F, 00, 0F, F3, 00, 00, 00, 00, 00, 00, E6]
+  [D] +13ms report#3 n=17 hex=[08, 04, 00, 00, 00, 02, 5F, 00, 0F, F3, 00, 00, 00, 00, 00, 00, E6]
+  [D] Tổng report nhận được: 3
+

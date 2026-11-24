@@ -1,0 +1,31 @@
+HIDMON VID=373B PID=10C9 col=None duration=3s label=x1_dongle
+Timestamp: 2026-11-24 17:05:57.537
+
+ATK Hub/software running: NO
+
+Tìm thấy 8 interface(s) cho 373B:10C9
+
+━━━ Interface: \\?\hid#vid_373b&pid_10c9&mi_00#8&61bfc85&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030}\kbd ━━━
+  UsagePage=0x0000 Usage=0x0000 In=0B Out=0B Feat=0B
+  Open FAILED: Win32=5
+━━━ Interface: \\?\hid#vid_373b&pid_10c9&mi_01&col03#8&29f33a47&0&0002#{4d1e55b2-f16f-11cf-88cb-001111000030}\kbd ━━━
+  UsagePage=0x0000 Usage=0x0000 In=0B Out=0B Feat=0B
+  Open FAILED: Win32=5
+━━━ Interface: \\?\hid#vid_373b&pid_10c9&mi_02#8&122fae02&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030} ━━━
+  UsagePage=0x0000 Usage=0x0000 In=0B Out=0B Feat=0B
+  Open FAILED: Win32=5
+━━━ Interface: \\?\hid#vid_373b&pid_10c9&mi_01&col01#8&29f33a47&0&0000#{4d1e55b2-f16f-11cf-88cb-001111000030} ━━━
+  UsagePage=0x0000 Usage=0x0000 In=0B Out=0B Feat=0B
+  Open FAILED: Win32=5
+━━━ Interface: \\?\hid#vid_373b&pid_10c9&mi_01&col02#8&29f33a47&0&0001#{4d1e55b2-f16f-11cf-88cb-001111000030} ━━━
+  UsagePage=0x0000 Usage=0x0000 In=0B Out=0B Feat=0B
+  Open FAILED: Win32=5
+━━━ Interface: \\?\hid#vid_373b&pid_10c9&mi_01&col04#8&29f33a47&0&0003#{4d1e55b2-f16f-11cf-88cb-001111000030} ━━━
+  UsagePage=0x0000 Usage=0x0000 In=0B Out=0B Feat=0B
+  Open FAILED: Win32=5
+━━━ Interface: \\?\hid#vid_373b&pid_10c9&mi_01&col05#8&29f33a47&0&0004#{4d1e55b2-f16f-11cf-88cb-001111000030} ━━━
+  UsagePage=0x0000 Usage=0x0000 In=0B Out=0B Feat=0B
+  Open FAILED: Win32=5
+━━━ Interface: \\?\hid#vid_373b&pid_10c9&mi_01&col06#8&29f33a47&0&0005#{4d1e55b2-f16f-11cf-88cb-001111000030} ━━━
+  UsagePage=0x0000 Usage=0x0000 In=0B Out=0B Feat=0B
+  Open FAILED: Win32=5
