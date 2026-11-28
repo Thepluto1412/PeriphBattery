@@ -240,6 +240,10 @@ fn probe_auto_battery_protocols(
                 hints.name = b.name.clone();
                 hints.kind = b.kind;
                 crate::config::save_cached_battery(&cache_key, b.percent, current_epoch_secs());
+                if b.name.is_some() || b.kind.is_some() {
+                    let kind_str = b.kind.map(|k| format!("{:?}", k));
+                    crate::config::save_device_info(&cache_key, b.name.as_deref(), kind_str.as_deref());
+                }
                 let r = BatteryReading {
                     percent: b.percent,
                     charging: b.charging,
@@ -251,13 +255,27 @@ fn probe_auto_battery_protocols(
                 let mv_str = b.voltage_mv.map(|m| format!(" / {}mV", m)).unwrap_or_default();
                 return (Some(r), format!("{}%{}{} ({})", b.percent, mv_str, chg, conn_label));
             }
-            LogiOutcome::Unreachable(reason) => {
-                if let Some((r, st)) = cached_reading(&cache_key, &cache_key, "Lưu") {
-                    return (Some(r), st);
+            outcome => {
+                // Receiver Lightspeed trả "vị trí trống" (0x08) khi chuột đã ghép đang TẮT, nên
+                // NotSupported cũng có thể là chuột tắt: nếu đã từng lưu tên thiết bị → coi là đang tắt.
+                let saved_info = crate::config::load_device_info(&cache_key);
+                let reason = match outcome {
+                    LogiOutcome::Unreachable(reason) => Some(reason),
+                    _ if saved_info.is_some() => Some("thiết bị đang tắt hoặc ngủ".to_string()),
+                    _ => None,
+                };
+                if let Some(reason) = reason {
+                    // Vẫn hiện tên/loại thật đã lưu thay vì "USB Receiver"
+                    if let Some((name, kind)) = saved_info {
+                        hints.name = name;
+                        hints.kind = kind.as_deref().map(DeviceKind::from_str_lossy);
+                    }
+                    if let Some((r, st)) = cached_reading(&cache_key, &cache_key, "Lưu") {
+                        return (Some(r), st);
+                    }
+                    return (None, format!("{} ({})", conn_label, reason));
                 }
-                return (None, format!("{} ({})", conn_label, reason));
             }
-            LogiOutcome::NotSupported => {}
         }
     }
 

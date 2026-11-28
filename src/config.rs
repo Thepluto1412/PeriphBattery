@@ -216,6 +216,47 @@ pub fn load_cached_battery_or_legacy(device_key: &str, legacy_key: &str) -> Opti
     map.get(device_key).or_else(|| map.get(legacy_key)).copied()
 }
 
+/// Tên/loại thật mà giao thức đọc được (vd chuột phía sau receiver Logitech), lưu để vẫn hiển thị
+/// đúng tên khi thiết bị tắt. File riêng `device_info.ini`, mỗi dòng `key=kind|name`.
+pub fn save_device_info(device_key: &str, name: Option<&str>, kind: Option<&str>) {
+    let clean = |s: &str| s.replace(['\n', '\r', '|'], " ").trim().to_string();
+    let entry = (name.map(clean).unwrap_or_default(), kind.map(clean).unwrap_or_default());
+    let mut map = load_all_device_info();
+    if map.get(device_key) == Some(&entry) {
+        return; // không đổi → không ghi lại file
+    }
+    map.insert(device_key.to_string(), entry);
+    let mut content = String::from("# BatteryHub Device Info Cache (key=kind|name)\n");
+    let mut keys: Vec<_> = map.keys().cloned().collect();
+    keys.sort();
+    for k in keys {
+        let (n, kd) = &map[&k];
+        content.push_str(&format!("{}={}|{}\n", k, kd, n));
+    }
+    let _ = fs::write(get_config_dir().join("device_info.ini"), content);
+}
+
+/// Trả (tên, loại) đã lưu; chuỗi rỗng coi như không có.
+pub fn load_device_info(device_key: &str) -> Option<(Option<String>, Option<String>)> {
+    let (n, k) = load_all_device_info().remove(device_key)?;
+    let opt = |s: String| if s.is_empty() { None } else { Some(s) };
+    Some((opt(n), opt(k)))
+}
+
+fn load_all_device_info() -> std::collections::HashMap<String, (String, String)> {
+    let mut map = std::collections::HashMap::new();
+    if let Ok(content) = fs::read_to_string(get_config_dir().join("device_info.ini")) {
+        for line in content.lines().map(str::trim) {
+            if line.starts_with('#') || line.is_empty() { continue; }
+            if let Some((k, v)) = line.split_once('=') {
+                let (kind, name) = v.split_once('|').unwrap_or(("", v));
+                map.insert(k.trim().to_string(), (name.trim().to_string(), kind.trim().to_string()));
+            }
+        }
+    }
+    map
+}
+
 fn load_all_cached_batteries() -> std::collections::HashMap<String, (u8, u64)> {
     let mut map = std::collections::HashMap::new();
     let path = get_config_dir().join("battery_cache.ini");

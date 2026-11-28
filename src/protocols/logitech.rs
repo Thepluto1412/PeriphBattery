@@ -363,7 +363,9 @@ fn probe_channel(ch: &Channel, cache_key: &str, candidates: &[u8]) -> LogiOutcom
             Ok(None) => {
                 log_debug(&format!("Logitech HID++: dev_idx={} không có feature pin", dev_idx));
             }
-            Err(HppError::Protocol(ERR10_UNKNOWN_DEVICE)) => {} // index trống
+            Err(HppError::Protocol(ERR10_UNKNOWN_DEVICE)) => {
+                log_debug(&format!("Logitech HID++: dev_idx={} trống (0x08)", dev_idx));
+            }
             Err(HppError::Protocol(code)) => {
                 log_debug(&format!("Logitech HID++: dev_idx={} lỗi 0x{:02X}", dev_idx, code));
                 unreachable = true;
@@ -386,6 +388,11 @@ fn probe_channel(ch: &Channel, cache_key: &str, candidates: &[u8]) -> LogiOutcom
 /// Đọc pin thiết bị Logitech từ các interface HID (cùng VID/PID)
 pub fn read_logitech_battery(pid: u16, interfaces: &[&DiscoveredDevice]) -> LogiOutcome {
     let Some(long_dev) = interfaces.iter().copied().find(|d| is_hidpp_long(d)) else {
+        log_debug(&format!(
+            "Logitech HID++: PID {:04X} không có kênh long trong {} interface: {:?}",
+            pid, interfaces.len(),
+            interfaces.iter().map(|d| format!("{:04X}/{:04X}", d.usage_page, d.usage)).collect::<Vec<_>>()
+        ));
         return LogiOutcome::NotSupported;
     };
     let short_dev = interfaces.iter().copied().find(|d| is_hidpp_short(d));
