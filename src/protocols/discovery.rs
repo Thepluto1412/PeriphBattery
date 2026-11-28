@@ -7,7 +7,7 @@ use crate::protocols::atk_x1::{AtkX1DongleTransport, AtkX1WiredTransport};
 use crate::protocols::ds4::{Ds4BtTransport, Ds4WiredTransport};
 use crate::protocols::l30_pro::{L30ProBtTransport, L30ProDongleTransport};
 use crate::protocols::{DeviceTransport, ScanContext, ScannedDevice, TransportState};
-use crate::types::ConnectionType;
+use crate::types::{current_epoch_secs, BatteryReading, BatterySource, ConnectionType};
 use crate::ui::device_icon::DeviceKind;
 
 /// Tra cứu tên hãng sản xuất từ Vendor ID (VID) phổ biến
@@ -74,68 +74,94 @@ pub fn is_internal_system_device(path: &str, vid: u16, _pid: u16) -> bool {
     false
 }
 
-/// Tự động quét các giao thức pin cho một thiết bị ngoại vi vật lý
+/// Tự động quét các giao thức pin theo ưu tiên Có dây > Dongle > Bluetooth
 fn probe_auto_battery_protocols(
     vid: u16,
     pid: u16,
     kind: DeviceKind,
     connection: ConnectionType,
     ctx: &ScanContext,
-) -> (Option<u8>, bool, String) {
+) -> (Option<BatteryReading>, String) {
     // 1. Giao thức ATK X1 / VGN
     if vid == 0x373B {
         let mut wired = AtkX1WiredTransport::new();
         if let TransportState::Live(info) = wired.probe(ctx) {
-            crate::config::save_cached_battery("mouse", info.percentage);
-            let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
-            return (Some(info.percentage), info.is_charging, format!("{}%{} (Cáp USB)", info.percentage, chg));
+            crate::config::save_cached_battery(crate::config::CACHE_KEY_ATK_X1, info.percentage, info.measured_at);
+            let mv_str = info.voltage_mv.map(|m| format!(" / {}mV", m)).unwrap_or_default();
+            return (
+                Some(info.to_reading()),
+                format!("{}%{} (Cáp USB)", info.percentage, mv_str),
+            );
         }
         let mut dongle = AtkX1DongleTransport::new();
         match dongle.probe(ctx) {
             TransportState::Live(info) => {
-                crate::config::save_cached_battery("mouse", info.percentage);
-                let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
-                return (Some(info.percentage), info.is_charging, format!("{}%{} (Dongle 2.4G)", info.percentage, chg));
+                crate::config::save_cached_battery(crate::config::CACHE_KEY_ATK_X1, info.percentage, info.measured_at);
+                let mv_str = info.voltage_mv.map(|m| format!(" / {}mV", m)).unwrap_or_default();
+                return (
+                    Some(info.to_reading()),
+                    format!("{}%{} (Dongle 2.4G)", info.percentage, mv_str),
+                );
             }
             TransportState::PresentNoBattery(reason) => {
-                if let Some(cached) = crate::config::load_cached_battery("mouse") {
-                    let st = if reason.contains("ngủ") || reason.contains("tạm nghỉ") || reason.contains("Sleep") {
-                        format!("{}% (Chuột tạm nghỉ)", cached)
-                    } else {
-                        format!("{}% (Dongle 2.4G)", cached)
+                if let Some((cached_pct, cached_ts)) = crate::config::load_cached_battery_or_legacy(crate::config::CACHE_KEY_ATK_X1, "mouse") {
+                    let r = BatteryReading {
+                        percent: cached_pct,
+                        charging: false,
+                        voltage_mv: None,
+                        source: BatterySource::Cached,
+                        measured_at: cached_ts,
                     };
-                    return (Some(cached), false, st);
+                    let st = if reason.contains("ngủ") || reason.contains("tạm nghỉ") || reason.contains("Sleep") {
+                        format!("{}% (Chuột tạm nghỉ - {})", cached_pct, r.format_age())
+                    } else {
+                        format!("{}% (Lưu - {})", cached_pct, r.format_age())
+                    };
+                    return (Some(r), st);
                 }
+                return (None, reason);
             }
             _ => {}
         }
     }
 
-    // 2. Giao thức Sony DualShock 4
+    // 2. Giao thức Sony DualShock 4 (ưu tiên Cáp USB > Bluetooth)
     if vid == 0x054C {
-        let mut bt = Ds4BtTransport::new();
-        if let TransportState::Live(info) = bt.probe(ctx) {
-            let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
-            return (Some(info.percentage), info.is_charging, format!("{}%{} (Bluetooth)", info.percentage, chg));
-        }
         let mut wired = Ds4WiredTransport::new();
         if let TransportState::Live(info) = wired.probe(ctx) {
             let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
-            return (Some(info.percentage), info.is_charging, format!("{}%{} (Cáp USB)", info.percentage, chg));
+            return (Some(info.to_reading()), format!("{}%{} (Cáp USB)", info.percentage, chg));
+        }
+        let mut bt = Ds4BtTransport::new();
+        if let TransportState::Live(info) = bt.probe(ctx) {
+            let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
+            return (Some(info.to_reading()), format!("{}%{} (Bluetooth)", info.percentage, chg));
         }
     }
 
-    // 3. Giao thức Tai nghe L30 Pro
+    // 3. Giao thức Tai nghe L30 Pro:
+    // Kiểm tra Bluetooth Live trước; nếu đang dùng Dongle thì L30ProDongleTransport
+    // KHÔNG trả Live, mà tầng trên lấy số đã lưu (source=Cached) kèm tuổi dữ liệu.
     if vid == 0x0D8C && pid == 0x0370 {
-        let mut dongle = L30ProDongleTransport::new();
-        if let TransportState::Live(info) = dongle.probe(ctx) {
-            let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
-            return (Some(info.percentage), info.is_charging, format!("{}%{} (Dongle 2.4G)", info.percentage, chg));
-        }
         let mut bt = L30ProBtTransport::new();
         if let TransportState::Live(info) = bt.probe(ctx) {
-            let chg = if info.is_charging { " (Đang sạc ⚡)" } else { "" };
-            return (Some(info.percentage), info.is_charging, format!("{}%{} (Bluetooth)", info.percentage, chg));
+            crate::config::save_cached_battery(crate::config::CACHE_KEY_L30_PRO, info.percentage, info.measured_at);
+            return (Some(info.to_reading()), format!("{}% (Bluetooth)", info.percentage));
+        }
+        let mut dongle = L30ProDongleTransport::new();
+        if let TransportState::PresentNoBattery(reason) = dongle.probe(ctx) {
+            if let Some((cached_pct, cached_ts)) = crate::config::load_cached_battery_or_legacy(crate::config::CACHE_KEY_L30_PRO, "headset") {
+                let r = BatteryReading {
+                    percent: cached_pct,
+                    charging: false,
+                    voltage_mv: None,
+                    source: BatterySource::Cached,
+                    measured_at: cached_ts,
+                };
+                let age_str = r.format_age();
+                return (Some(r), format!("{}% (Lưu - {})", cached_pct, age_str));
+            }
+            return (None, reason);
         }
     }
 
@@ -148,19 +174,26 @@ fn probe_auto_battery_protocols(
     };
     if let Some((pct, charging, _name)) = crate::protocols::bt_battery::find_bluetooth_battery(&ctx.bt_devices, &kw, None) {
         let chg = if charging { " (Đang sạc ⚡)" } else { "" };
-        return (Some(pct), charging, format!("{}%{} (Bluetooth)", pct, chg));
+        let r = BatteryReading {
+            percent: pct,
+            charging,
+            voltage_mv: None,
+            source: BatterySource::WindowsPnp,
+            measured_at: current_epoch_secs(),
+        };
+        return (Some(r), format!("{}%{} (Bluetooth)", pct, chg));
     }
 
     // 5. Nếu kết nối bằng Cáp USB trực tiếp và không phát hiện pin -> Cấp nguồn liên tục ⚡
     if connection == ConnectionType::Wired {
-        return (None, true, "Cáp USB (Cấp nguồn trực tiếp ⚡)".to_string());
+        return (None, "Cáp USB (Cấp nguồn trực tiếp ⚡)".to_string());
     }
 
     // 6. Mặc định cho Dongle 2.4G hoặc Bluetooth chưa đọc được pin
     if connection == ConnectionType::Dongle24G {
-        (None, false, "Dongle 2.4G (Đang kết nối)".to_string())
+        (None, "Dongle 2.4G (Đang kết nối)".to_string())
     } else {
-        (None, false, "Bluetooth (Đang kết nối)".to_string())
+        (None, "Bluetooth (Đang kết nối)".to_string())
     }
 }
 
@@ -229,15 +262,12 @@ pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
 
         let vendor = mfg_name.unwrap_or_else(|| lookup_vendor_name(vid).to_string());
         let default_model = product_name.unwrap_or_else(|| {
-            // Tên mặc định gợi nhớ nếu là phần cứng quen thuộc
             if vid == 0x373B && (pid == 0x10C9 || pid == 0x1106) {
                 "Chuột ATK X1".to_string()
             } else if vid == 0x0D8C && pid == 0x0370 {
                 "Tai nghe L30 Pro".to_string()
             } else if vid == 0x054C && (pid == 0x09CC || pid == 0x05C4) {
                 "Tay cầm DualShock 4".to_string()
-            } else if vid == 0x0C45 && pid == 0x760A {
-                "Bàn phím Gaming".to_string()
             } else {
                 format!("{} ({:04X}:{:04X})", vendor, vid, pid)
             }
@@ -305,7 +335,11 @@ pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
         }
 
         // Tự động quét các giao thức pin (Yêu cầu 4)
-        let (pct, charging, status_text) = probe_auto_battery_protocols(vid, pid, kind, connection, ctx);
+        let (reading, status_text) = probe_auto_battery_protocols(vid, pid, kind, connection, ctx);
+        let pct = reading.as_ref().map(|r| r.percent);
+        // Không có số pin thì không coi là "đang sạc"; tray tự vẽ tia sét "cấp nguồn trực tiếp"
+        // cho thiết bị cáp USB không có pin (xem tray::icon_charging_state).
+        let charging = reading.as_ref().map(|r| r.charging).unwrap_or(false);
 
         scanned_list.push(ScannedDevice {
             id,
@@ -316,7 +350,7 @@ pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
             status_text,
             percentage: pct,
             is_charging: charging,
-            is_stale: false,
+            reading,
             connection_type: Some(connection),
             vid_pid: Some((vid, pid)),
             last_updated: ctx.timestamp_str.clone(),
@@ -376,11 +410,23 @@ pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
             is_enabled = setting.enabled;
         }
 
-        let (pct, charging, status_text) = if let Some(p) = bt.battery_percent {
-            (Some(p), false, format!("{}% (Bluetooth)", p))
+        let (reading, status_text) = if let Some(p) = bt.battery_percent {
+            let now = current_epoch_secs();
+            if name_upper.contains("L30") {
+                crate::config::save_cached_battery(crate::config::CACHE_KEY_L30_PRO, p, now);
+            }
+            let r = BatteryReading {
+                percent: p,
+                charging: false,
+                voltage_mv: None,
+                source: BatterySource::WindowsPnp,
+                measured_at: now,
+            };
+            (Some(r), format!("{}% (Bluetooth)", p))
         } else {
-            (None, false, "Bluetooth (Đang kết nối)".to_string())
+            (None, "Bluetooth (Đang kết nối)".to_string())
         };
+        let pct = reading.as_ref().map(|r| r.percent);
 
         scanned_list.push(ScannedDevice {
             id,
@@ -390,8 +436,8 @@ pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
             is_connected: true,
             status_text,
             percentage: pct,
-            is_charging: charging,
-            is_stale: false,
+            is_charging: false,
+            reading,
             connection_type: Some(connection),
             vid_pid: None,
             last_updated: ctx.timestamp_str.clone(),

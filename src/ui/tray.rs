@@ -408,29 +408,35 @@ fn build_tooltip(dev: &ScannedDevice) -> String {
         return format!("{}\nChưa kết nối", dev.name);
     }
 
-    let pct_str = match dev.percentage {
-        Some(p) => format!("Pin: {}%", p),
-        None if dev.connection_type == Some(ConnectionType::Wired) => "Nguồn: Cáp USB trực tiếp ⚡".into(),
-        None    => "Pin: N/A".into(),
+    let (pct_str, mv_str, age_str) = if let Some(ref r) = dev.reading {
+        let p = format!("Pin: {}%", r.percent);
+        let mv = r.voltage_mv.map(|v| format!(" ({} mV)", v)).unwrap_or_default();
+        let age = if r.source == crate::types::BatterySource::Cached {
+            format!("Lưu: {}", r.format_age())
+        } else {
+            format!("Đo: {} ({})", r.format_age(), r.source)
+        };
+        (p, mv, age)
+    } else if dev.connection_type == Some(ConnectionType::Wired) {
+        ("Nguồn: Cáp USB trực tiếp ⚡".into(), "".into(), "".into())
+    } else {
+        ("Pin: N/A".into(), "".into(), "".into())
     };
-    let charge_str = if dev.is_charging { " (Đang sạc ⚡)" } else { "" };
+
+    let charge_str = if dev.is_charging && dev.reading.is_some() { " (Đang sạc ⚡)" } else { "" };
     let conn_str = match dev.connection_type {
         Some(c) => format!("Chế độ: {}", c),
         None    => "".into(),
     };
-    let time_str = if !dev.last_updated.is_empty() {
-        format!("Cập nhật: {}", dev.last_updated)
-    } else {
-        "".into()
-    };
 
-    let tip = if !conn_str.is_empty() && !time_str.is_empty() {
-        format!("{}\n{}{}\n{}\n{}", dev.name, pct_str, charge_str, conn_str, time_str)
+    let tip = if !conn_str.is_empty() && !age_str.is_empty() {
+        format!("{}\n{}{}{}\n{}\n{}", dev.name, pct_str, mv_str, charge_str, conn_str, age_str)
+    } else if !conn_str.is_empty() {
+        format!("{}\n{}{}\n{}", dev.name, pct_str, charge_str, conn_str)
     } else {
         format!("{}\n{}{}\n{}", dev.name, pct_str, charge_str, dev.status_text)
     };
 
-    // Cắt bớt cho vừa 127 ký tự (Windows truncates at 128 UTF-16 units incl. null)
     if tip.encode_utf16().count() > 126 {
         let mut out = String::new();
         for ch in tip.chars() {
@@ -459,6 +465,14 @@ fn generate_device_guid(id: &str, kind: DeviceKind) -> [u8; 16] {
         guid[5 + (i % 11)] ^= b;
     }
     guid
+}
+
+/// Cờ "sạc" dùng để vẽ icon: đang sạc thật, hoặc cắm cáp USB mà không có pin (cấp nguồn trực tiếp ⚡).
+fn icon_charging_state(d: &ScannedDevice) -> bool {
+    let is_wired_direct = d.is_connected
+        && d.percentage.is_none()
+        && d.connection_type == Some(ConnectionType::Wired);
+    d.is_connected && (d.is_charging || is_wired_direct)
 }
 
 unsafe fn apply_devices(state: &mut TrayAppState, devices: Vec<ScannedDevice>) {
@@ -503,9 +517,8 @@ unsafe fn apply_devices(state: &mut TrayAppState, devices: Vec<ScannedDevice>) {
         }
 
         let pct      = if d.is_connected { d.percentage } else { None };
-        let is_wired_direct = d.is_connected && d.percentage.is_none() && d.connection_type == Some(ConnectionType::Wired);
-        let charging = d.is_connected && (d.is_charging || is_wired_direct);
-        let is_stale = d.is_connected && d.is_stale;
+        let charging = icon_charging_state(d);
+        let is_stale = d.is_connected && d.is_stale();
         let tip      = build_tooltip(d);
 
         let changed_icon = entry.icon.is_null()
@@ -599,9 +612,9 @@ unsafe fn redraw_all_icons(state: &mut TrayAppState) {
     for (i, entry) in state.entries.iter_mut().enumerate() {
         if !entry.added { continue; }
         let pct      = if i < state.last_devices.len() { state.last_devices[i].percentage } else { None };
-        let charging = i < state.last_devices.len() && state.last_devices[i].is_charging;
+        let charging = i < state.last_devices.len() && icon_charging_state(&state.last_devices[i]);
         let old      = entry.icon;
-        let stale    = i < state.last_devices.len() && state.last_devices[i].is_stale;
+        let stale    = i < state.last_devices.len() && state.last_devices[i].is_stale();
         entry.icon   = create_device_icon(entry.kind, pct, charging, stale, icon_sz, dark);
         entry.last_dark = dark;
         entry.nid.h_icon  = entry.icon;

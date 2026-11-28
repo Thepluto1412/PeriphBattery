@@ -2,10 +2,10 @@
 // VID: 0x054C
 // PIDs: 0x05C4 (v1), 0x09CC (v2), 0x0BA0 (USB Wireless Adapter)
 
-use crate::hid_util::{load_hid_lib, SafeHidHandle};
+use crate::hid_util::{load_hid_lib, with_path_lock, SafeHidHandle};
 use crate::protocols::bt_battery::find_bluetooth_battery;
 use crate::protocols::{BatteryDevice, DeviceTransport, ScanContext, TransportKind, TransportState};
-use crate::types::{BatteryError, BatteryInfo, ConnectionType};
+use crate::types::{current_epoch_secs, BatteryError, BatteryInfo, BatterySource, ConnectionType};
 
 pub const SONY_VID: u16 = 0x054C;
 pub const DS4_V1_PID: u16 = 0x05C4;
@@ -97,7 +97,7 @@ impl DeviceTransport for Ds4WiredTransport {
             None => return TransportState::NotPresent,
         };
 
-        match SafeHidHandle::open_read_write(&target.path_u16) {
+        with_path_lock(&target.path, || match SafeHidHandle::open_read_write(&target.path_u16) {
             Ok(handle) => {
                 let mut buf = [0u8; 64];
                 buf[0] = 0x01;
@@ -107,6 +107,9 @@ impl DeviceTransport for Ds4WiredTransport {
                         return TransportState::Live(BatteryInfo {
                             percentage: pct,
                             is_charging: charging,
+                            voltage_mv: None,
+                            source: BatterySource::Direct,
+                            measured_at: current_epoch_secs(),
                             connection: ConnectionType::Wired,
                             device_name: "Tay cầm DualShock 4".into(),
                         });
@@ -120,7 +123,7 @@ impl DeviceTransport for Ds4WiredTransport {
             Err(e) => {
                 TransportState::PresentNoBattery(format!("Cáp USB - lỗi mở: {}", e))
             }
-        }
+        })
     }
 }
 
@@ -153,6 +156,9 @@ impl DeviceTransport for Ds4DongleTransport {
                         return TransportState::Live(BatteryInfo {
                             percentage: pct,
                             is_charging: charging,
+                            voltage_mv: None,
+                            source: BatterySource::Direct,
+                            measured_at: current_epoch_secs(),
                             connection: ConnectionType::Dongle24G,
                             device_name: "Tay cầm DualShock 4".into(),
                         });
@@ -191,7 +197,7 @@ impl DeviceTransport for Ds4BtTransport {
         });
 
         if let Some(target) = bt_hid {
-            match SafeHidHandle::open_read_write(&target.path_u16) {
+            return with_path_lock(&target.path, || match SafeHidHandle::open_read_write(&target.path_u16) {
                 Ok(handle) => {
                     // Gửi GetFeature report 0x02 để DS4 chuyển sang xuất report 0x11 có dữ liệu pin
                     if let Ok(hid) = load_hid_lib() {
@@ -217,6 +223,9 @@ impl DeviceTransport for Ds4BtTransport {
                                 return TransportState::Live(BatteryInfo {
                                     percentage: pct,
                                     is_charging: charging,
+                                    voltage_mv: None,
+                                    source: BatterySource::Direct,
+                                    measured_at: current_epoch_secs(),
                                     connection: ConnectionType::Bluetooth,
                                     device_name: "Tay cầm DualShock 4".into(),
                                 });
@@ -231,17 +240,17 @@ impl DeviceTransport for Ds4BtTransport {
                     if received_01_only {
                         return TransportState::PresentNoBattery("Bluetooth (nhận report 0x01 - chưa chuyển 0x11)".into());
                     }
-                    return TransportState::PresentNoBattery("Bluetooth - chờ phản hồi report 0x11".into());
+                    TransportState::PresentNoBattery("Bluetooth - chờ phản hồi report 0x11".into())
                 }
                 Err(BatteryError::AccessDenied(_)) => {
-                    return TransportState::PresentNoBattery(
+                    TransportState::PresentNoBattery(
                         "Bị HidHide/DS4Windows chặn - thêm battery_hub.exe vào danh sách cho phép của HidHide".into(),
-                    );
+                    )
                 }
                 Err(e) => {
-                    return TransportState::PresentNoBattery(format!("Bluetooth - Lỗi mở HID: {}", e));
+                    TransportState::PresentNoBattery(format!("Bluetooth - Lỗi mở HID: {}", e))
                 }
-            }
+            });
         }
 
         // Cách 2: Tìm qua DevNode battery / Bluetooth API
@@ -249,6 +258,9 @@ impl DeviceTransport for Ds4BtTransport {
             return TransportState::Live(BatteryInfo {
                 percentage: pct,
                 is_charging: charging,
+                voltage_mv: None,
+                source: BatterySource::WindowsPnp,
+                measured_at: current_epoch_secs(),
                 connection: ConnectionType::Bluetooth,
                 device_name: "Tay cầm DualShock 4".into(),
             });

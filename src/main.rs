@@ -33,27 +33,47 @@ fn main() {
         println!();
         println!("================================================================================");
         println!("           BATTERYHUB - BÁO CÁO HÀNG CHỜ NGOẠI VI (--scan-once)                ");
-        println!("================================================================================");
+        println!("==========================================================================================");
         let queue_devs = scan_peripherals();
         if queue_devs.is_empty() {
             println!("Không phát hiện thiết bị ngoại vi nào.");
         } else {
+            println!(
+                "{:<26} | {:<10} | {:<5} | {:<7} | {:<14} | {}",
+                "Thiết bị", "Nguồn", "%", "mV", "Tuổi dữ liệu", "Chế độ"
+            );
+            println!("------------------------------------------------------------------------------------------");
+            for nd in &queue_devs {
+                let (src_str, pct_str, mv_str, age_str) = if let Some(ref r) = nd.reading {
+                    (
+                        format!("{}", r.source),
+                        format!("{}%", r.percent),
+                        r.voltage_mv.map(|v| format!("{}", v)).unwrap_or_else(|| "-".into()),
+                        r.format_age(),
+                    )
+                } else {
+                    ("-".into(), "-".into(), "-".into(), "-".into())
+                };
+                let conn_str = nd.connection_type.map(|c| format!("{}", c)).unwrap_or_else(|| "-".into());
+                let name_cut: String = nd.name.chars().take(26).collect();
+                println!(
+                    "{:<26} | {:<10} | {:<5} | {:<7} | {:<14} | {}",
+                    name_cut, src_str, pct_str, mv_str, age_str, conn_str
+                );
+            }
+            println!("==========================================================================================");
             for (idx, nd) in queue_devs.iter().enumerate() {
                 let hw_str = nd.vid_pid.map(|(v, p)| format!("VID: {:04X}, PID: {:04X}", v, p))
                     .unwrap_or_else(|| nd.id.clone());
-                let pct_str = nd.percentage.map(|p| format!("{}%", p))
-                    .unwrap_or_else(|| "N/A".into());
-                let conn_str = nd.connection_type.map(|c| format!("{}", c)).unwrap_or_else(|| "N/A".into());
-
-                println!("Thiết bị #{}: {} [{}]", idx + 1, nd.name, nd.id);
-                println!("  -> Hãng SX:      {}", nd.vendor);
-                println!("  -> Phân loại:    {}", nd.kind);
-                println!("  -> Kiểu kết nối: {}", conn_str);
-                println!("  -> Nhận diện:    {}", hw_str);
-                println!("  -> Mức pin:      {}", pct_str);
-                println!("  -> Trạng thái:   {}", nd.status_text);
-                println!("  -> Hiển thị:     {}", if nd.is_enabled { "Đã bật (Taskbar)" } else { "Đang chờ (Chưa bật)" });
-                println!("--------------------------------------------------------------------------------");
+                println!(
+                    "#{}: {} [{}] | {} | {} | Hiển thị: {}",
+                    idx + 1,
+                    nd.name,
+                    hw_str,
+                    nd.kind,
+                    nd.status_text,
+                    if nd.is_enabled { "Taskbar" } else { "Chờ" }
+                );
             }
         }
         println!("Hoàn thành quét đơn (--scan-once).");
@@ -69,6 +89,7 @@ fn main() {
 
     // Nếu chạy khi khởi động máy (--silent hoặc --tray), app chạy ngầm không hiện cửa sổ.
     // Nếu người dùng bấm phím tắt hoặc mở app thủ công, mở ngay cửa sổ bảng điều khiển!
-    let is_silent = args.iter().any(|a| a == "--silent" || a == "--tray" || a == "-s");
+    // Lưu ý: "-s" đã dành cho --settings ở trên nên không dùng làm viết tắt cho --silent.
+    let is_silent = args.iter().any(|a| a == "--silent" || a == "--tray");
     run_tray_app(!is_silent);
 }

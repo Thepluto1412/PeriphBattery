@@ -190,23 +190,33 @@ impl AppConfig {
     }
 }
 
-pub fn save_cached_battery(device_key: &str, pct: u8) {
+pub fn save_cached_battery(device_key: &str, pct: u8, measured_at: u64) {
     let path = get_config_dir().join("battery_cache.ini");
     let mut map = load_all_cached_batteries();
-    map.insert(device_key.to_string(), pct);
-    let mut content = String::from("# BatteryHub Last Known Battery Cache\n");
-    for (k, v) in map {
-        content.push_str(&format!("{}={}\n", k, v));
+    map.insert(device_key.to_string(), (pct, measured_at));
+    let mut content = String::from("# BatteryHub Last Known Battery Cache (key=percent,epoch_secs)\n");
+    for (k, (p, ts)) in map {
+        content.push_str(&format!("{}={},{}\n", k, p, ts));
     }
     let _ = fs::write(path, content);
 }
 
-pub fn load_cached_battery(device_key: &str) -> Option<u8> {
+pub fn load_cached_battery(device_key: &str) -> Option<(u8, u64)> {
     let map = load_all_cached_batteries();
     map.get(device_key).copied()
 }
 
-fn load_all_cached_batteries() -> std::collections::HashMap<String, u8> {
+/// Khoá cache riêng cho từng thiết bị (vd "atk_x1", "l30_pro").
+/// Nếu chưa có thì đọc khoá cũ theo loại ("mouse"/"headset") của bản trước để không mất số đã lưu.
+pub const CACHE_KEY_ATK_X1: &str = "atk_x1";
+pub const CACHE_KEY_L30_PRO: &str = "l30_pro";
+
+pub fn load_cached_battery_or_legacy(device_key: &str, legacy_key: &str) -> Option<(u8, u64)> {
+    let map = load_all_cached_batteries();
+    map.get(device_key).or_else(|| map.get(legacy_key)).copied()
+}
+
+fn load_all_cached_batteries() -> std::collections::HashMap<String, (u8, u64)> {
     let mut map = std::collections::HashMap::new();
     let path = get_config_dir().join("battery_cache.ini");
     if let Ok(content) = fs::read_to_string(&path) {
@@ -214,8 +224,13 @@ fn load_all_cached_batteries() -> std::collections::HashMap<String, u8> {
             let trimmed = line.trim();
             if trimmed.starts_with('#') || trimmed.is_empty() { continue; }
             if let Some((k, v)) = trimmed.split_once('=') {
-                if let Ok(pct) = v.trim().parse::<u8>() {
-                    map.insert(k.trim().to_string(), pct);
+                let val = v.trim();
+                if let Some((pct_s, ts_s)) = val.split_once(',') {
+                    if let (Ok(pct), Ok(ts)) = (pct_s.trim().parse::<u8>(), ts_s.trim().parse::<u64>()) {
+                        map.insert(k.trim().to_string(), (pct, ts));
+                    }
+                } else if let Ok(pct) = val.parse::<u8>() {
+                    map.insert(k.trim().to_string(), (pct, 0));
                 }
             }
         }

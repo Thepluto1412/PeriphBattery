@@ -1,6 +1,37 @@
+use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::{null, null_mut};
+use std::sync::{Arc, Mutex};
 use crate::types::BatteryError;
+
+#[derive(Clone, Debug)]
+struct CachedHidCaps {
+    vid: u16,
+    pid: u16,
+    usage_page: u16,
+    usage: u16,
+    input_report_length: u16,
+    output_report_length: u16,
+    feature_report_length: u16,
+    product_string: Option<String>,
+    manufacturer_string: Option<String>,
+}
+
+static HID_CAPS_CACHE: Mutex<Option<HashMap<String, CachedHidCaps>>> = Mutex::new(None);
+static PATH_LOCKS: Mutex<Option<HashMap<String, Arc<Mutex<()>>>>> = Mutex::new(None);
+
+/// Khóa theo đường dẫn interface để đảm bảo chỉ mở 1 handle tại một thời điểm trong tiến trình
+pub fn with_path_lock<R>(path: &str, f: impl FnOnce() -> R) -> R {
+    let lock = {
+        let mut guard = PATH_LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        let map = guard.get_or_insert_with(HashMap::new);
+        map.entry(path.to_lowercase())
+            .or_insert_with(|| Arc::new(Mutex::new(())))
+            .clone()
+    };
+    let _guard = lock.lock().unwrap_or_else(|e| e.into_inner());
+    f()
+}
 
 pub type HANDLE = *mut c_void;
 pub const INVALID_HANDLE_VALUE: HANDLE = -1isize as HANDLE;
@@ -306,12 +337,36 @@ pub fn enumerate_all_hid_devices() -> Result<Vec<DiscoveredDevice>, BatteryError
         let device_path = String::from_utf16_lossy(&path_u16);
         path_u16.push(0);
 
-        // Open handle: Thử GENERIC_READ | GENERIC_WRITE trước (cần cho interface tùy biến FF02),
-        // nếu bị từ chối truy cập (như chuột/phím hệ thống) thì fallback về Query Only (0)
-        let mut handle = unsafe {
+        let path_key = device_path.to_lowercase();
+        let cached_opt = {
+            let mut guard = HID_CAPS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            let map = guard.get_or_insert_with(HashMap::new);
+            map.get(&path_key).cloned()
+        };
+
+        if let Some(c) = cached_opt {
+            found.push(DiscoveredDevice {
+                path: device_path,
+                path_u16,
+                vid: c.vid,
+                pid: c.pid,
+                usage_page: c.usage_page,
+                usage: c.usage,
+                input_report_length: c.input_report_length,
+                output_report_length: c.output_report_length,
+                feature_report_length: c.feature_report_length,
+                product_string: c.product_string,
+                manufacturer_string: c.manufacturer_string,
+            });
+            continue;
+        }
+
+        // Lấy VID/PID từ đường dẫn trước, chỉ mở bằng Query Only (0) để đọc caps
+        // KHÔNG mở mọi HID bằng GENERIC_READ | GENERIC_WRITE
+        let handle = unsafe {
             CreateFileW(
                 path_u16.as_ptr(),
-                GENERIC_READ | GENERIC_WRITE,
+                0,
                 FILE_SHARE_READ | FILE_SHARE_WRITE,
                 null_mut(),
                 OPEN_EXISTING,
@@ -321,21 +376,6 @@ pub fn enumerate_all_hid_devices() -> Result<Vec<DiscoveredDevice>, BatteryError
         };
 
         if handle == INVALID_HANDLE_VALUE {
-            handle = unsafe {
-                CreateFileW(
-                    path_u16.as_ptr(),
-                    0,
-                    FILE_SHARE_READ | FILE_SHARE_WRITE,
-                    null_mut(),
-                    OPEN_EXISTING,
-                    0,
-                    null_mut(),
-                )
-            };
-        }
-
-        if handle == INVALID_HANDLE_VALUE {
-            // Check if VID/PID is in string path even if access denied
             if let Some((vid, pid)) = parse_vid_pid_from_path(&device_path) {
                 found.push(DiscoveredDevice {
                     path: device_path,
@@ -361,63 +401,87 @@ pub fn enumerate_all_hid_devices() -> Result<Vec<DiscoveredDevice>, BatteryError
             version_number: 0,
         };
 
-        if unsafe { (hid.get_attributes)(handle, &mut attrs) } != 0 {
-            let mut usage_page = 0;
-            let mut usage = 0;
-            let mut input_len = 0;
-            let mut output_len = 0;
-            let mut feat_len = 0;
+        let (vid, pid) = if unsafe { (hid.get_attributes)(handle, &mut attrs) } != 0 {
+            (attrs.vendor_id, attrs.product_id)
+        } else if let Some((v, p)) = parse_vid_pid_from_path(&device_path) {
+            (v, p)
+        } else {
+            unsafe { CloseHandle(handle) };
+            continue;
+        };
 
-            let mut preparsed: *mut c_void = null_mut();
-            if unsafe { (hid.get_preparsed_data)(handle, &mut preparsed) } != 0 {
-                let mut caps: HIDP_CAPS = unsafe { std::mem::zeroed() };
-                if unsafe { (hid.get_caps)(preparsed, &mut caps) } >= 0 {
-                    usage_page = caps.usage_page;
-                    usage = caps.usage;
-                    input_len = caps.input_report_byte_length;
-                    output_len = caps.output_report_byte_length;
-                    feat_len = caps.feature_report_byte_length;
-                }
-                unsafe { (hid.free_preparsed_data)(preparsed) };
+        let mut usage_page = 0;
+        let mut usage = 0;
+        let mut input_len = 0;
+        let mut output_len = 0;
+        let mut feat_len = 0;
+
+        let mut preparsed: *mut c_void = null_mut();
+        if unsafe { (hid.get_preparsed_data)(handle, &mut preparsed) } != 0 {
+            let mut caps: HIDP_CAPS = unsafe { std::mem::zeroed() };
+            if unsafe { (hid.get_caps)(preparsed, &mut caps) } >= 0 {
+                usage_page = caps.usage_page;
+                usage = caps.usage;
+                input_len = caps.input_report_byte_length;
+                output_len = caps.output_report_byte_length;
+                feat_len = caps.feature_report_byte_length;
             }
+            unsafe { (hid.free_preparsed_data)(preparsed) };
+        }
 
-            let product_string = hid.get_product_string.and_then(|f| {
-                let mut buf = [0u16; 256];
-                if unsafe { f(handle, buf.as_mut_ptr(), (buf.len() * 2) as u32) } != 0 {
-                    let s = String::from_utf16_lossy(&buf);
-                    let trimmed = s.trim_matches(char::from(0)).trim();
-                    if !trimmed.is_empty() { Some(trimmed.to_string()) } else { None }
-                } else {
-                    None
-                }
-            });
+        let product_string = hid.get_product_string.and_then(|f| {
+            let mut buf = [0u16; 256];
+            if unsafe { f(handle, buf.as_mut_ptr(), (buf.len() * 2) as u32) } != 0 {
+                let s = String::from_utf16_lossy(&buf);
+                let trimmed = s.trim_matches(char::from(0)).trim();
+                if !trimmed.is_empty() { Some(trimmed.to_string()) } else { None }
+            } else {
+                None
+            }
+        });
 
-            let manufacturer_string = hid.get_manufacturer_string.and_then(|f| {
-                let mut buf = [0u16; 256];
-                if unsafe { f(handle, buf.as_mut_ptr(), (buf.len() * 2) as u32) } != 0 {
-                    let s = String::from_utf16_lossy(&buf);
-                    let trimmed = s.trim_matches(char::from(0)).trim();
-                    if !trimmed.is_empty() { Some(trimmed.to_string()) } else { None }
-                } else {
-                    None
-                }
-            });
+        let manufacturer_string = hid.get_manufacturer_string.and_then(|f| {
+            let mut buf = [0u16; 256];
+            if unsafe { f(handle, buf.as_mut_ptr(), (buf.len() * 2) as u32) } != 0 {
+                let s = String::from_utf16_lossy(&buf);
+                let trimmed = s.trim_matches(char::from(0)).trim();
+                if !trimmed.is_empty() { Some(trimmed.to_string()) } else { None }
+            } else {
+                None
+            }
+        });
 
-            found.push(DiscoveredDevice {
-                path: device_path,
-                path_u16,
-                vid: attrs.vendor_id,
-                pid: attrs.product_id,
+        unsafe { CloseHandle(handle) };
+
+        {
+            let mut guard = HID_CAPS_CACHE.lock().unwrap_or_else(|e| e.into_inner());
+            let map = guard.get_or_insert_with(HashMap::new);
+            map.insert(path_key, CachedHidCaps {
+                vid,
+                pid,
                 usage_page,
                 usage,
                 input_report_length: input_len,
                 output_report_length: output_len,
                 feature_report_length: feat_len,
-                product_string,
-                manufacturer_string,
+                product_string: product_string.clone(),
+                manufacturer_string: manufacturer_string.clone(),
             });
         }
-        unsafe { CloseHandle(handle) };
+
+        found.push(DiscoveredDevice {
+            path: device_path,
+            path_u16,
+            vid,
+            pid,
+            usage_page,
+            usage,
+            input_report_length: input_len,
+            output_report_length: output_len,
+            feature_report_length: feat_len,
+            product_string,
+            manufacturer_string,
+        });
     }
 
     unsafe { (setup.destroy_device_info_list)(dev_info) };
@@ -440,6 +504,24 @@ pub struct SafeHidHandle {
 }
 
 impl SafeHidHandle {
+    pub fn open_read_write_retry(path_u16: &[u16], retries: usize, delay_ms: u64) -> Result<Self, BatteryError> {
+        let mut attempt = 0;
+        loop {
+            match Self::open_read_write(path_u16) {
+                Ok(h) => return Ok(h),
+                Err(BatteryError::AccessDenied(msg)) => {
+                    if attempt < retries {
+                        attempt += 1;
+                        std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+                        continue;
+                    }
+                    return Err(BatteryError::AccessDenied(msg));
+                }
+                Err(e) => return Err(e),
+            }
+        }
+    }
+
     pub fn open_read_write(path_u16: &[u16]) -> Result<Self, BatteryError> {
         let handle = unsafe {
             CreateFileW(

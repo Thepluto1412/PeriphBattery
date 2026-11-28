@@ -5,7 +5,7 @@
 use crate::hid_util::DiscoveredDevice;
 use crate::protocols::bt_battery::find_bluetooth_battery;
 use crate::protocols::{BatteryDevice, DeviceTransport, ScanContext, TransportKind, TransportState};
-use crate::types::{BatteryError, BatteryInfo, ConnectionType};
+use crate::types::{current_epoch_secs, BatteryError, BatteryInfo, BatterySource, ConnectionType};
 
 pub const L30_VID: u16 = 0x0D8C;
 pub const L30_PID: u16 = 0x0370;
@@ -31,18 +31,15 @@ impl BatteryDevice for L30ProHeadset {
         if let TransportState::Live(info) = bt.probe(&ctx) {
             return Ok(info);
         }
-        let mut dongle = L30ProDongleTransport::new();
-        if let TransportState::Live(info) = dongle.probe(&ctx) {
-            return Ok(info);
-        }
         Err(BatteryError::DeviceNotFound)
     }
 }
 
 // ─── 1. Dongle 2.4G USB Transport ───────────────────────────────────────────
-// VID 0x0D8C, PID 0x0370 là Dongle USB không dây 2.4G của tai nghe L30 Pro (Jieli Technology)
-// Dongle USB là bridge âm thanh USB Audio Class chuẩn. Mức pin thực tế được tham chiếu
-// từ dữ liệu Bluetooth DevNode gần nhất của chính tai nghe L30 Pro (MAC F4:14:85:FA:F0:59).
+// VID 0x0D8C, PID 0x0370 là Dongle USB không dây 2.4G của tai nghe L30 Pro (Jieli Technology).
+// Hiện chưa có giao thức đọc pin trực tiếp qua dongle 2.4G.
+// QUY TẮC: L30ProDongleTransport KHÔNG được trả Live bằng số Bluetooth/cached.
+// Chỉ trả PresentNoBattery để tầng trên hiển thị số đã lưu kèm tuổi dữ liệu (source = Cached).
 
 pub struct L30ProDongleTransport;
 
@@ -64,23 +61,7 @@ impl DeviceTransport for L30ProDongleTransport {
             return TransportState::NotPresent;
         }
 
-        // Dongle 2.4G đang cắm. Tham chiếu mức pin gần nhất từ Bluetooth DevNode hoặc cache file
-        let pct_opt = crate::protocols::bt_battery::find_cached_bluetooth_battery(
-            &ctx.bt_devices,
-            &["L30 PRO", "L30"],
-            Some("F41485FAF059"),
-        ).or_else(|| crate::config::load_cached_battery("headset"));
-
-        if let Some(cached_pct) = pct_opt {
-            TransportState::Live(BatteryInfo {
-                percentage: cached_pct,
-                is_charging: false,
-                connection: ConnectionType::Dongle24G,
-                device_name: "Tai nghe L30 Pro".into(),
-            })
-        } else {
-            TransportState::PresentNoBattery("Dongle USB (2.4G) - Đang kết nối".into())
-        }
+        TransportState::PresentNoBattery("Dongle USB (2.4G) - chưa có giao thức đọc pin".into())
     }
 }
 
@@ -105,11 +86,13 @@ impl DeviceTransport for L30ProBtTransport {
             TransportState::Live(BatteryInfo {
                 percentage: pct,
                 is_charging: charging,
+                voltage_mv: None,
+                source: BatterySource::WindowsPnp,
+                measured_at: current_epoch_secs(),
                 connection: ConnectionType::Bluetooth,
                 device_name: "Tai nghe L30 Pro".into(),
             })
         } else {
-            // Kiểm tra xem thiết bị Bluetooth cha có đang kết nối nhưng chưa có pin không
             let connected = ctx.bt_devices.iter().any(|d| {
                 d.is_connected && (
                     d.name.to_uppercase().contains("L30")
@@ -121,6 +104,47 @@ impl DeviceTransport for L30ProBtTransport {
             } else {
                 TransportState::NotPresent
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocols::bt_battery::BtDeviceInfo;
+
+    #[test]
+    fn test_l30_dongle_never_returns_live_from_bt_or_cache() {
+        let ctx = ScanContext {
+            hid_devices: vec![DiscoveredDevice {
+                path: r"\\?\hid#vid_0d8c&pid_0370&mi_03&col02#...".into(),
+                path_u16: vec![0],
+                vid: L30_VID,
+                pid: L30_PID,
+                usage_page: 0x000C,
+                usage: 0x0001,
+                input_report_length: 32,
+                output_report_length: 32,
+                feature_report_length: 32,
+                product_string: Some("L30 PRO".into()),
+                manufacturer_string: Some("Jieli Technology".into()),
+            }],
+            // Kể cả khi có dữ liệu BT cũ/ngắt kết nối
+            bt_devices: vec![BtDeviceInfo {
+                name: "L30 PRO Hands-Free AG".into(),
+                mac: "F41485FAF059".into(),
+                is_connected: false,
+                battery_percent: Some(90),
+            }],
+            timestamp_str: "12:00:00".into(),
+        };
+
+        let mut dongle = L30ProDongleTransport::new();
+        match dongle.probe(&ctx) {
+            TransportState::PresentNoBattery(reason) => {
+                assert!(reason.contains("chưa có giao thức"));
+            }
+            other => panic!("L30ProDongleTransport không được trả Live hoặc NotPresent, nhận được: {:?}", other),
         }
     }
 }

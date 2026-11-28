@@ -463,6 +463,7 @@ fn run_hidmon(args: &[String]) {
     let mut col_filter: Option<String> = None;
     let mut seconds: u64 = 5;
     let mut label = "hidmon".to_string();
+    let mut watch = false;
 
     let mut i = 0;
     while i < args.len() {
@@ -481,6 +482,9 @@ fn run_hidmon(args: &[String]) {
             }
             "--label" if i + 1 < args.len() => {
                 label = args[i+1].clone(); i += 2;
+            }
+            "--watch" => {
+                watch = true; i += 1;
             }
             _ => { i += 1; }
         }
@@ -816,6 +820,73 @@ fn run_hidmon(args: &[String]) {
         log!("  [D] Tổng report nhận được: {}", report_count);
         log!("");
 
+        if watch {
+            log!("  [E] Chế độ --watch: lặp gửi [08 04 ... 49] mỗi 1s trong {}s và in byte thay đổi:", seconds);
+            let mut prev_resp: Option<Vec<u8>> = None;
+            let watch_t0 = std::time::Instant::now();
+            let out_len = (col.out_len as usize).max(17);
+            let mut cmd = vec![0u8; out_len];
+            if out_len >= 17 {
+                cmd[0] = 0x08;
+                cmd[1] = 0x04;
+                cmd[16] = 0x49;
+            }
+            for step in 0..seconds {
+                // Gửi lệnh qua WriteFile hoặc HidD_SetOutputReport
+                let h_ev_w = unsafe { CreateEventW(null_mut(), 1, 0, null()) };
+                let mut ov_w: OVERLAPPED = unsafe { std::mem::zeroed() };
+                ov_w.h_event = h_ev_w;
+                let mut bw = 0u32;
+                let wr = unsafe { WriteFile(h, cmd.as_ptr(), cmd.len() as u32, &mut bw, &mut ov_w) };
+                if wr == 0 && unsafe { GetLastError() } == 997 {
+                    let _ = unsafe { WaitForSingleObject(h_ev_w, 200) };
+                }
+                unsafe { CloseHandle(h_ev_w) };
+
+                // Đọc phản hồi tối đa 400ms
+                let mut rbuf_w = vec![0u8; (col.in_len as usize).max(64)];
+                let h_ev_r = unsafe { CreateEventW(null_mut(), 1, 0, null()) };
+                let mut ov_r: OVERLAPPED = unsafe { std::mem::zeroed() };
+                ov_r.h_event = h_ev_r;
+                let mut br = 0u32;
+                let rr = unsafe { ReadFile(h, rbuf_w.as_mut_ptr(), rbuf_w.len() as u32, &mut br, &mut ov_r) };
+                let got_w = if rr != 0 {
+                    Some(br as usize)
+                } else if unsafe { GetLastError() } == 997 {
+                    if unsafe { WaitForSingleObject(h_ev_r, 400) } == 0 {
+                        let mut xfer = 0u32;
+                        if unsafe { GetOverlappedResult(h, &mut ov_r, &mut xfer, 0) } != 0 { Some(xfer as usize) } else { None }
+                    } else {
+                        unsafe { CancelIo(h) };
+                        None
+                    }
+                } else { None };
+                unsafe { CloseHandle(h_ev_r) };
+
+                let ms = watch_t0.elapsed().as_millis();
+                if let Some(n) = got_w {
+                    let cur = rbuf_w[..n].to_vec();
+                    let diffs = if let Some(ref p) = prev_resp {
+                        let mut d = Vec::new();
+                        for idx in 0..cur.len().min(p.len()) {
+                            if cur[idx] != p[idx] {
+                                d.push(format!("b[{}]: {:02X}->{:02X}", idx, p[idx], cur[idx]));
+                            }
+                        }
+                        if d.is_empty() { "không đổi".to_string() } else { d.join(", ") }
+                    } else {
+                        "mẫu đầu".to_string()
+                    };
+                    log!("  [W #{}] +{}ms n={} hex={:02X?} | thay đổi: {}", step + 1, ms, n, &cur[..cur.len().min(20)], diffs);
+                    prev_resp = Some(cur);
+                } else {
+                    log!("  [W #{}] +{}ms -> timeout/no response", step + 1, ms);
+                }
+                std::thread::sleep(std::time::Duration::from_millis(1000));
+            }
+            log!("");
+        }
+
         unsafe { CloseHandle(h) };
     }
 
@@ -877,12 +948,284 @@ fn check_process_running(name: &str) -> bool {
     }
 }
 
+fn run_hidcaps(args: &[String]) {
+    let mut vid: u16 = 0;
+    let mut pid: u16 = 0;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--vid" if i + 1 < args.len() => {
+                vid = u16::from_str_radix(&args[i + 1], 16).unwrap_or(0);
+                i += 2;
+            }
+            "--pid" if i + 1 < args.len() => {
+                pid = u16::from_str_radix(&args[i + 1], 16).unwrap_or(0);
+                i += 2;
+            }
+            _ => { i += 1; }
+        }
+    }
+    println!("=== HIDCAPS VID={:04X} PID={:04X} ===", vid, pid);
+    if vid == 0 || pid == 0 {
+        eprintln!("ERROR: --vid và --pid là bắt buộc (hex, không có 0x)");
+        return;
+    }
+
+    type FnHidP_GetButtonCaps = unsafe extern "system" fn(i32, *mut [u8; 72], *mut u16, *mut c_void) -> i32;
+    type FnHidP_GetValueCaps = unsafe extern "system" fn(i32, *mut [u8; 72], *mut u16, *mut c_void) -> i32;
+
+    let hid = match unsafe { load_hid() } {
+        Some(h) => h,
+        None => { eprintln!("Failed to load hid.dll"); return; }
+    };
+    let setup = match unsafe { load_setupapi() } {
+        Some(s) => s,
+        None => { eprintln!("Failed to load setupapi.dll"); return; }
+    };
+
+    let (get_btn_caps, get_val_caps): (FnHidP_GetButtonCaps, FnHidP_GetValueCaps) = unsafe {
+        let lib = LoadLibraryA(b"hid.dll\0".as_ptr());
+        let p_btn = GetProcAddress(lib, b"HidP_GetButtonCaps\0".as_ptr());
+        let p_val = GetProcAddress(lib, b"HidP_GetValueCaps\0".as_ptr());
+        if p_btn.is_null() || p_val.is_null() {
+            eprintln!("HidP_GetButtonCaps / HidP_GetValueCaps not found");
+            return;
+        }
+        (std::mem::transmute(p_btn), std::mem::transmute(p_val))
+    };
+
+    let mut hid_guid = GUID { data1: 0, data2: 0, data3: 0, data4: [0; 8] };
+    unsafe { (hid.get_hid_guid)(&mut hid_guid) };
+    let dev_info = unsafe { (setup.get_class_devs)(&hid_guid, null(), null_mut(), 0x12) };
+    if dev_info == INVALID_HANDLE_VALUE { return; }
+
+    let mut index = 0u32;
+    loop {
+        let mut if_data = SP_DEVICE_INTERFACE_DATA {
+            cb_size: std::mem::size_of::<SP_DEVICE_INTERFACE_DATA>() as u32,
+            interface_class_guid: GUID { data1: 0, data2: 0, data3: 0, data4: [0; 8] },
+            flags: 0,
+            reserved: 0,
+        };
+        if unsafe { (setup.enum_device_interfaces)(dev_info, null_mut(), &hid_guid, index, &mut if_data) } == 0 {
+            break;
+        }
+        index += 1;
+
+        let mut req_sz = 0u32;
+        let mut devinfo_data = SP_DEVINFO_DATA {
+            cb_size: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+            class_guid: GUID { data1: 0, data2: 0, data3: 0, data4: [0; 8] },
+            dev_inst: 0,
+            reserved: 0,
+        };
+        unsafe { (setup.get_device_interface_detail)(dev_info, &mut if_data, null_mut(), 0, &mut req_sz, &mut devinfo_data) };
+        if req_sz == 0 { continue; }
+        let mut buf = vec![0u8; req_sz as usize];
+        let cb_hdr = if std::mem::size_of::<usize>() == 8 { 8u32 } else { 5u32 };
+        unsafe { *(buf.as_mut_ptr() as *mut u32) = cb_hdr; }
+        if unsafe { (setup.get_device_interface_detail)(dev_info, &mut if_data, buf.as_mut_ptr(), req_sz, null_mut(), &mut devinfo_data) } == 0 {
+            continue;
+        }
+
+        let path_ptr = unsafe { buf.as_ptr().offset(4) as *const u16 };
+        let mut path_u16 = Vec::new();
+        let mut off = 0;
+        loop {
+            let ch = unsafe { *path_ptr.offset(off) };
+            if ch == 0 { break; }
+            path_u16.push(ch);
+            off += 1;
+        }
+        let path_str = String::from_utf16_lossy(&path_u16);
+        path_u16.push(0);
+
+        let pat_vid = format!("VID_{:04X}", vid);
+        let pat_pid = format!("PID_{:04X}", pid);
+        if !path_str.to_uppercase().contains(&pat_vid) || !path_str.to_uppercase().contains(&pat_pid) {
+            continue;
+        }
+
+        let h = unsafe { CreateFileW(path_u16.as_ptr(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, null_mut(), OPEN_EXISTING, 0, null_mut()) };
+        if h == INVALID_HANDLE_VALUE { continue; }
+
+        let mut preparsed: *mut c_void = null_mut();
+        if unsafe { (hid.get_preparsed_data)(h, &mut preparsed) } != 0 {
+            let mut caps: HIDP_CAPS = unsafe { std::mem::zeroed() };
+            if unsafe { (hid.get_caps)(preparsed, &mut caps) } >= 0 {
+                println!(
+                    "\nInterface: {}\n  UsagePage=0x{:04X} Usage=0x{:04X} | In={}B Out={}B Feat={}B",
+                    path_str, caps.usage_page, caps.usage,
+                    caps.input_report_byte_length, caps.output_report_byte_length, caps.feature_report_byte_length
+                );
+
+                for (rtype, rname, btn_cnt, val_cnt) in [
+                    (0i32, "Input", caps.number_input_button_caps, caps.number_input_value_caps),
+                    (1i32, "Output", caps.number_output_button_caps, caps.number_output_value_caps),
+                    (2i32, "Feature", caps.number_feature_button_caps, caps.number_feature_value_caps),
+                ] {
+                    if btn_cnt > 0 {
+                        let mut len = btn_cnt;
+                        let mut arr = vec![[0u8; 72]; len as usize];
+                        if unsafe { get_btn_caps(rtype, arr.as_mut_ptr(), &mut len, preparsed) } >= 0 {
+                            for c in &arr[..len as usize] {
+                                let up = u16::from_le_bytes([c[0], c[1]]);
+                                let rid = c[2];
+                                let is_range = c[12] != 0;
+                                let u_min = u16::from_le_bytes([c[56], c[57]]);
+                                let u_max = u16::from_le_bytes([c[58], c[59]]);
+                                if is_range {
+                                    println!("  [{} Button] ReportID=0x{:02X} UsagePage=0x{:04X} Usage=0x{:04X}..0x{:04X}", rname, rid, up, u_min, u_max);
+                                } else {
+                                    println!("  [{} Button] ReportID=0x{:02X} UsagePage=0x{:04X} Usage=0x{:04X}", rname, rid, up, u_min);
+                                }
+                            }
+                        }
+                    }
+                    if val_cnt > 0 {
+                        let mut len = val_cnt;
+                        let mut arr = vec![[0u8; 72]; len as usize];
+                        if unsafe { get_val_caps(rtype, arr.as_mut_ptr(), &mut len, preparsed) } >= 0 {
+                            for c in &arr[..len as usize] {
+                                let up = u16::from_le_bytes([c[0], c[1]]);
+                                let rid = c[2];
+                                let is_range = c[12] != 0;
+                                let bit_sz = u16::from_le_bytes([c[18], c[19]]);
+                                let rep_cnt = u16::from_le_bytes([c[20], c[21]]);
+                                let u_min = u16::from_le_bytes([c[56], c[57]]);
+                                let u_max = u16::from_le_bytes([c[58], c[59]]);
+                                if is_range {
+                                    println!("  [{} Value]  ReportID=0x{:02X} UsagePage=0x{:04X} Usage=0x{:04X}..0x{:04X} BitSize={} Count={}", rname, rid, up, u_min, u_max, bit_sz, rep_cnt);
+                                } else {
+                                    println!("  [{} Value]  ReportID=0x{:02X} UsagePage=0x{:04X} Usage=0x{:04X} BitSize={} Count={}", rname, rid, up, u_min, bit_sz, rep_cnt);
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            unsafe { (hid.free_preparsed_data)(preparsed) };
+        }
+        unsafe { CloseHandle(h) };
+    }
+    unsafe { (setup.destroy_device_info_list)(dev_info) };
+}
+
+fn run_nodeprops(args: &[String]) {
+    let mut vid: u16 = 0;
+    let mut pid: u16 = 0;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--vid" if i + 1 < args.len() => {
+                vid = u16::from_str_radix(&args[i + 1], 16).unwrap_or(0);
+                i += 2;
+            }
+            "--pid" if i + 1 < args.len() => {
+                pid = u16::from_str_radix(&args[i + 1], 16).unwrap_or(0);
+                i += 2;
+            }
+            _ => { i += 1; }
+        }
+    }
+    println!("=== NODEPROPS VID={:04X} PID={:04X} ===", vid, pid);
+    if vid == 0 || pid == 0 {
+        eprintln!("ERROR: --vid và --pid là bắt buộc (hex, không có 0x)");
+        return;
+    }
+
+    let setup = match unsafe { load_setupapi() } {
+        Some(s) => s,
+        None => { eprintln!("Failed to load setupapi.dll"); return; }
+    };
+
+    // DIGCF_PRESENT (0x2) | DIGCF_ALLCLASSES (0x4)
+    let dev_info = unsafe { (setup.get_class_devs)(null(), null(), null_mut(), 0x06) };
+    if dev_info == INVALID_HANDLE_VALUE { return; }
+
+    let pat_vid = format!("VID_{:04X}", vid);
+    let pat_pid = format!("PID_{:04X}", pid);
+
+    let mut index = 0u32;
+    let mut matched = 0usize;
+    loop {
+        let mut devinfo_data = SP_DEVINFO_DATA {
+            cb_size: std::mem::size_of::<SP_DEVINFO_DATA>() as u32,
+            class_guid: GUID { data1: 0, data2: 0, data3: 0, data4: [0; 8] },
+            dev_inst: 0,
+            reserved: 0,
+        };
+        if unsafe { (setup.enum_device_info)(dev_info, index, &mut devinfo_data) } == 0 {
+            break;
+        }
+        index += 1;
+
+        let mut inst_buf = vec![0u16; 512];
+        let mut inst_len = 0u32;
+        unsafe {
+            (setup.get_device_instance_id)(dev_info, &mut devinfo_data, inst_buf.as_mut_ptr(), inst_buf.len() as u32, &mut inst_len)
+        };
+        let instance_id = utf16_slice_to_string(&inst_buf);
+        let inst_upper = instance_id.to_uppercase();
+
+        let mut is_match = inst_upper.contains(&pat_vid) && inst_upper.contains(&pat_pid);
+        if !is_match {
+            if let Some(ref get_prop) = setup.get_device_property {
+                if let Some(hw) = get_prop_str_list(get_prop, dev_info, &devinfo_data, &DEVPKEY_DEVICE_HARDWARE_IDS) {
+                    is_match = hw.iter().any(|h| {
+                        let hu = h.to_uppercase();
+                        hu.contains(&pat_vid) && hu.contains(&pat_pid)
+                    });
+                }
+            }
+        }
+
+        if !is_match { continue; }
+        matched += 1;
+        println!("\nNode #{}: InstanceId = {}", matched, instance_id);
+
+        if let (Some(ref get_prop), Some(ref get_keys)) = (&setup.get_device_property, &setup.get_device_property_keys) {
+            let mut req_keys = 0u32;
+            unsafe { get_keys(dev_info, &devinfo_data, null_mut(), 0, &mut req_keys, 0) };
+            if req_keys > 0 {
+                let mut keys = vec![DEVPROPKEY { fmtid: GUID { data1: 0, data2: 0, data3: 0, data4: [0; 8] }, pid: 0 }; req_keys as usize];
+                if unsafe { get_keys(dev_info, &devinfo_data, keys.as_mut_ptr(), req_keys, &mut req_keys, 0) } != 0 {
+                    for k in &keys {
+                        let mut prop_type = 0u32;
+                        let mut req_sz = 0u32;
+                        unsafe { get_prop(dev_info, &devinfo_data, k, &mut prop_type, null_mut(), 0, &mut req_sz, 0) };
+                        if req_sz > 0 {
+                            let mut val_buf = vec![0u8; req_sz as usize];
+                            if unsafe { get_prop(dev_info, &devinfo_data, k, &mut prop_type, val_buf.as_mut_ptr(), req_sz, null_mut(), 0) } != 0 {
+                                let formatted = format_prop_value(prop_type, &val_buf);
+                                println!("  Key {} pid {}: {}", format_guid(&k.fmtid), k.pid, formatted);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    println!("\nTotal matched nodes: {}", matched);
+    unsafe { (setup.destroy_device_info_list)(dev_info) };
+}
+
 fn main() {
     let args: Vec<String> = env::args().collect();
 
     // Subcommand hidmon
     if args.len() >= 2 && args[1] == "hidmon" {
         run_hidmon(&args[2..]);
+        return;
+    }
+    // Subcommand hidcaps
+    if args.len() >= 2 && args[1] == "hidcaps" {
+        run_hidcaps(&args[2..]);
+        return;
+    }
+    // Subcommand nodeprops
+    if args.len() >= 2 && args[1] == "nodeprops" {
+        run_nodeprops(&args[2..]);
         return;
     }
 

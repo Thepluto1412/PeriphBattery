@@ -4,10 +4,10 @@
 // Usage Page: 0xFF02, 17-byte reports (ID: 0x08, CMD: 0x04)
 
 use crate::debug_log::log_debug;
-use crate::hid_util::{DiscoveredDevice, SafeHidHandle};
+use crate::hid_util::{with_path_lock, DiscoveredDevice, SafeHidHandle};
 use crate::protocols::bt_battery::find_bluetooth_battery;
 use crate::protocols::{BatteryDevice, DeviceTransport, ScanContext, TransportKind, TransportState};
-use crate::types::{BatteryError, BatteryInfo, ConnectionType};
+use crate::types::{current_epoch_secs, BatteryError, BatteryInfo, BatterySource, ConnectionType};
 
 // Win32 FFI for HidD_SetOutputReport (thử thay thế WriteFile)
 use std::ffi::c_void;
@@ -79,8 +79,52 @@ fn checksum(cmd: u8) -> u8 {
     0x4Du8.wrapping_sub(cmd)
 }
 
+/// Phân tích gói phản hồi 17 byte của ATK X1:
+/// - resp[0] == 0x08, resp[1] == 0x04
+/// - resp[16] == (0x55 - sum(resp[..16])) & 0xFF
+/// - resp[6] = % pin
+/// - resp[8..10] = mV big-endian
+/// Lưu ý: Chưa suy diễn resp[7] là đang sạc nếu chưa có bằng chứng thực nghiệm.
+pub fn parse_atk_x1_battery_response(resp: &[u8]) -> Option<(u8, u16)> {
+    if resp.len() < REPORT_LEN {
+        return None;
+    }
+    if resp[0] != REPORT_ID || resp[1] != CMD_BATTERY {
+        return None;
+    }
+    let sum16: i32 = resp[..16].iter().map(|&b| b as i32).sum();
+    let expected_cksum = (0x55i32 - sum16).rem_euclid(256) as u8;
+    if resp[16] != expected_cksum {
+        log_debug(&format!(
+            "ATK X1 checksum mismatch: got 0x{:02X}, expected 0x{:02X} | data={:02X?}",
+            resp[16], expected_cksum, &resp[..17]
+        ));
+        return None;
+    }
+    let percentage = resp[6].min(100);
+    let voltage_mv = u16::from_be_bytes([resp[8], resp[9]]);
+
+    // Đối chiếu % và mV (Li-Po 1S thường nằm trong ~3300..4250 mV)
+    if (percentage == 0 && voltage_mv > 3700)
+        || (percentage >= 95 && voltage_mv < 3600)
+        || voltage_mv < 2500
+        || voltage_mv > 4500
+    {
+        log_debug(&format!(
+            "ATK X1 warning: % ({}%) và voltage_mv ({} mV) có dấu hiệu mâu thuẫn; giữ giá trị đo trực tiếp.",
+            percentage, voltage_mv
+        ));
+    }
+    Some((percentage, voltage_mv))
+}
+
 fn query_ff02_battery(dev: &DiscoveredDevice, conn: ConnectionType) -> Result<BatteryInfo, BatteryError> {
-    let handle = SafeHidHandle::open_read_write(&dev.path_u16)?;
+    with_path_lock(&dev.path, || query_ff02_battery_inner(dev, conn))
+}
+
+fn query_ff02_battery_inner(dev: &DiscoveredDevice, conn: ConnectionType) -> Result<BatteryInfo, BatteryError> {
+    // Nếu gặp Win32=5 khi mở, thử lại 2 lần cách nhau 300ms, rồi báo lý do cụ thể (không ghi "đang ngủ")
+    let handle = SafeHidHandle::open_read_write_retry(&dev.path_u16, 2, 300)?;
 
     let mut out = [0u8; REPORT_LEN];
     out[0] = REPORT_ID;
@@ -174,16 +218,17 @@ fn query_ff02_battery(dev: &DiscoveredDevice, conn: ConnectionType) -> Result<Ba
                         "ATK X1 read n={} hdr=[{:02X},{:02X}] data={:02X?}",
                         n, resp[0], resp[1], &resp[2..n.min(8)]
                     ));
-                    if resp[0] == REPORT_ID && resp[1] == CMD_BATTERY {
-                        let percentage = resp[6].min(100);
-                        let is_charging = resp[7] != 0;
+                    if let Some((percentage, voltage_mv)) = parse_atk_x1_battery_response(&resp[..n]) {
                         log_debug(&format!(
-                            "ATK X1 pin: {}%, sạc: {}, byte[6]=0x{:02X}, byte[7]=0x{:02X}",
-                            percentage, is_charging, resp[6], resp[7]
+                            "ATK X1 pin: {}%, voltage: {} mV, byte[7]=0x{:02X}",
+                            percentage, voltage_mv, resp[7]
                         ));
                         return Ok(BatteryInfo {
                             percentage,
-                            is_charging,
+                            is_charging: false,
+                            voltage_mv: Some(voltage_mv),
+                            source: BatterySource::Direct,
+                            measured_at: current_epoch_secs(),
                             connection: conn,
                             device_name: "Chuột ATK X1".into(),
                         });
@@ -305,6 +350,9 @@ impl DeviceTransport for AtkX1BtTransport {
             TransportState::Live(BatteryInfo {
                 percentage: pct,
                 is_charging: charging,
+                voltage_mv: None,
+                source: BatterySource::WindowsPnp,
+                measured_at: current_epoch_secs(),
                 connection: ConnectionType::Bluetooth,
                 device_name: "Chuột ATK X1".into(),
             })
@@ -318,5 +366,25 @@ impl DeviceTransport for AtkX1BtTransport {
                 TransportState::NotPresent
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_atk_x1_checksum_and_voltage_from_probe() {
+        // Dữ liệu thật từ probe_hidmon_test_dongle_col05.txt:
+        // [08, 04, 00, 00, 00, 02, 5F, 00, 0F, F3, 00, 00, 00, 00, 00, 00, E6]
+        let resp = [0x08, 0x04, 0x00, 0x00, 0x00, 0x02, 0x5F, 0x00, 0x0F, 0xF3, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0xE6];
+        let parsed = parse_atk_x1_battery_response(&resp).expect("Valid checksum must parse");
+        assert_eq!(parsed.0, 95);
+        assert_eq!(parsed.1, 4083);
+
+        // Sai checksum phải bị bỏ qua
+        let mut bad = resp;
+        bad[16] = 0xE5;
+        assert!(parse_atk_x1_battery_response(&bad).is_none());
     }
 }

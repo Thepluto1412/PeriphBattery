@@ -7,16 +7,11 @@ pub mod l30_pro;
 pub use discovery::{auto_discover_all_peripherals, lookup_vendor_name};
 
 use std::sync::Mutex;
-use std::time::Instant;
 
 use crate::hid_util::{enumerate_all_hid_devices, DiscoveredDevice};
-use crate::types::{BatteryInfo, ConnectionType};
+use crate::types::{BatteryInfo, BatteryReading, BatterySource, ConnectionType};
 use crate::ui::device_icon::DeviceKind;
 use bt_battery::{scan_bluetooth_devices, BtDeviceInfo};
-
-use atk_x1::{AtkX1BtTransport, AtkX1DongleTransport, AtkX1WiredTransport};
-use ds4::{Ds4BtTransport, Ds4DongleTransport, Ds4WiredTransport};
-use l30_pro::{L30ProBtTransport, L30ProDongleTransport};
 
 /// Ngăn xung đột quét HID giữa tray và cửa sổ Cài đặt
 static SCAN_LOCK: Mutex<()> = Mutex::new(());
@@ -84,11 +79,17 @@ pub struct ScannedDevice {
     pub status_text: String,
     pub percentage: Option<u8>,
     pub is_charging: bool,
-    pub is_stale: bool,
+    pub reading: Option<BatteryReading>,
     pub connection_type: Option<ConnectionType>,
     pub vid_pid: Option<(u16, u16)>,
     pub last_updated: String,
     pub is_enabled: bool,
+}
+
+impl ScannedDevice {
+    pub fn is_stale(&self) -> bool {
+        self.reading.as_ref().map(|r| r.is_stale()).unwrap_or(false)
+    }
 }
 
 pub struct DeviceProfile {
@@ -96,7 +97,7 @@ pub struct DeviceProfile {
     pub display_name: String,
     pub transports: Vec<Box<dyn DeviceTransport>>,
     pub last_live_kind: Option<TransportKind>,
-    pub last_valid_battery: Option<(u8, bool, Instant)>,
+    pub last_valid_battery: Option<(u8, bool, u64)>,
 }
 
 impl DeviceProfile {
@@ -108,6 +109,17 @@ impl DeviceProfile {
             last_live_kind: None,
             last_valid_battery: None,
         }
+    }
+
+    /// Khoá cache theo từng thiết bị (không dùng chung theo loại, tránh 2 thiết bị cùng loại ghi đè nhau).
+    /// Thay các ký tự phân cách của battery_cache.ini để không làm hỏng file.
+    fn cache_key(&self) -> String {
+        let safe: String = self
+            .display_name
+            .chars()
+            .map(|c| if c == '=' || c == ',' || c == '\n' || c == '\r' { '_' } else { c })
+            .collect();
+        format!("profile_{}", safe)
     }
 
     pub fn probe(&mut self, ctx: &ScanContext) -> ScannedDevice {
@@ -126,20 +138,14 @@ impl DeviceProfile {
             }
         }
 
-        // 1. Ưu tiên các transport trả Live (đọc được pin tươi)
+        // 1. Ưu tiên các transport trả Live (đọc được pin tươi): Có dây > Dongle > Bluetooth
         if !live_results.is_empty() {
             live_results.sort_by_key(|(kind, _)| kind.priority());
             let (chosen_kind, info) = live_results.into_iter().next().unwrap();
             self.last_live_kind = Some(chosen_kind);
-            self.last_valid_battery = Some((info.percentage, info.is_charging, Instant::now()));
+            self.last_valid_battery = Some((info.percentage, info.is_charging, info.measured_at));
 
-            let dev_key = match self.kind {
-                DeviceKind::Mouse => "mouse",
-                DeviceKind::Headset => "headset",
-                DeviceKind::Gamepad => "gamepad",
-                DeviceKind::Keyboard => "keyboard",
-            };
-            crate::config::save_cached_battery(dev_key, info.percentage);
+            crate::config::save_cached_battery(&self.cache_key(), info.percentage, info.measured_at);
 
             let charge_str = if info.is_charging { " ⚡" } else { "" };
             let status_text = format!("{}%{} ({})", info.percentage, charge_str, info.connection);
@@ -153,7 +159,7 @@ impl DeviceProfile {
                 status_text,
                 percentage: Some(info.percentage),
                 is_charging: info.is_charging,
-                is_stale: false,
+                reading: Some(info.to_reading()),
                 connection_type: Some(info.connection),
                 vid_pid: None,
                 last_updated: ctx.timestamp_str.clone(),
@@ -173,30 +179,24 @@ impl DeviceProfile {
                 TransportKind::Bluetooth => ConnectionType::Bluetooth,
             };
 
-            // Nạp từ bộ nhớ đệm pin (cache đĩa từ các phiên trước nếu có)
             if self.last_valid_battery.is_none() {
-                let dev_key = match self.kind {
-                    DeviceKind::Mouse => "mouse",
-                    DeviceKind::Headset => "headset",
-                    DeviceKind::Gamepad => "gamepad",
-                    DeviceKind::Keyboard => "keyboard",
-                };
-                if let Some(cached_pct) = crate::config::load_cached_battery(dev_key) {
-                    self.last_valid_battery = Some((cached_pct, false, Instant::now()));
+                if let Some((cached_pct, cached_ts)) = crate::config::load_cached_battery(&self.cache_key()) {
+                    self.last_valid_battery = Some((cached_pct, false, cached_ts));
                 }
             }
 
-            let (pct, charging, is_stale, status) = if let Some((last_pct, last_chg, _last_time)) = self.last_valid_battery {
-                let full_status = if reason.contains("ngủ") || reason.contains("Sleep") || reason.contains("tạm nghỉ") {
-                    format!("{}% (Chuột tạm nghỉ)", last_pct)
-                } else if self.kind == DeviceKind::Headset && chosen_kind == TransportKind::Dongle24G {
-                    format!("{}% (Dongle 2.4G - Pin lưu)", last_pct)
-                } else {
-                    format!("{}% ({})", last_pct, reason)
+            let (pct, charging, reading, status) = if let Some((last_pct, last_chg, ts)) = self.last_valid_battery {
+                let r = BatteryReading {
+                    percent: last_pct,
+                    charging: last_chg,
+                    voltage_mv: None,
+                    source: BatterySource::Cached,
+                    measured_at: ts,
                 };
-                (Some(last_pct), last_chg, true, full_status)
+                let full_status = format!("{}% (Lưu - {})", last_pct, r.format_age());
+                (Some(last_pct), last_chg, Some(r), full_status)
             } else {
-                (None, false, false, reason)
+                (None, false, None, reason)
             };
 
             return ScannedDevice {
@@ -208,7 +208,7 @@ impl DeviceProfile {
                 status_text: status,
                 percentage: pct,
                 is_charging: charging,
-                is_stale,
+                reading,
                 connection_type: Some(conn_type),
                 vid_pid: None,
                 last_updated: ctx.timestamp_str.clone(),
@@ -216,7 +216,7 @@ impl DeviceProfile {
             };
         }
 
-        // 3. Toàn bộ transport đều NotPresent (rút hẳn / ngắt kết nối)
+        // 3. Toàn bộ transport đều NotPresent
         self.last_live_kind = None;
         self.last_valid_battery = None;
 
@@ -229,65 +229,11 @@ impl DeviceProfile {
             status_text: "Chưa kết nối".into(),
             percentage: None,
             is_charging: false,
-            is_stale: false,
+            reading: None,
             connection_type: None,
             vid_pid: None,
             last_updated: ctx.timestamp_str.clone(),
             is_enabled: true,
-        }
-    }
-}
-
-// ─── Keyboard Generic Transport (Placeholder cho thiết bị thứ 4) ────────────
-
-pub struct GenericKeyboardWiredTransport;
-impl DeviceTransport for GenericKeyboardWiredTransport {
-    fn name(&self) -> &str { "Cáp USB" }
-    fn kind(&self) -> TransportKind { TransportKind::UsbWired }
-    fn probe(&mut self, ctx: &ScanContext) -> TransportState {
-        // Nhận diện bàn phím có dây (ví dụ VID 0x0C45 PID 0x760A hoặc standard HID keyboard)
-        let found = ctx.hid_devices.iter().any(|d| {
-            d.vid == 0x0C45 && d.pid == 0x760A
-        });
-        if found {
-            TransportState::PresentNoBattery("Cáp USB (Bàn phím không pin)".into())
-        } else {
-            TransportState::NotPresent
-        }
-    }
-}
-
-pub struct GenericKeyboardDongleTransport;
-impl DeviceTransport for GenericKeyboardDongleTransport {
-    fn name(&self) -> &str { "Dongle 2.4G" }
-    fn kind(&self) -> TransportKind { TransportKind::Dongle24G }
-    fn probe(&mut self, _ctx: &ScanContext) -> TransportState {
-        TransportState::NotPresent
-    }
-}
-
-pub struct GenericKeyboardBtTransport;
-impl DeviceTransport for GenericKeyboardBtTransport {
-    fn name(&self) -> &str { "Bluetooth" }
-    fn kind(&self) -> TransportKind { TransportKind::Bluetooth }
-    fn probe(&mut self, ctx: &ScanContext) -> TransportState {
-        // Tìm bàn phím qua Bluetooth API / DevNode battery
-        if let Some((pct, charging, _name)) = bt_battery::find_bluetooth_battery(&ctx.bt_devices, &["KEYBOARD", "BÀN PHÍM"], None) {
-            TransportState::Live(BatteryInfo {
-                percentage: pct,
-                is_charging: charging,
-                connection: ConnectionType::Bluetooth,
-                device_name: "Bàn phím".into(),
-            })
-        } else {
-            let connected = ctx.bt_devices.iter().any(|d| {
-                d.is_connected && d.name.to_uppercase().contains("KEYBOARD")
-            });
-            if connected {
-                TransportState::PresentNoBattery("Bluetooth - chưa hỗ trợ đọc pin".into())
-            } else {
-                TransportState::NotPresent
-            }
         }
     }
 }
@@ -311,52 +257,6 @@ fn current_time_str() -> String {
     unsafe { GetLocalTime(&mut st) };
     format!("{:02}:{:02}:{:02}", st.w_hour, st.w_minute, st.w_second)
 }
-
-pub fn build_default_profiles() -> Vec<DeviceProfile> {
-    vec![
-        // 1. Chuột ATK X1
-        DeviceProfile::new(
-            DeviceKind::Mouse,
-            "Chuột ATK X1",
-            vec![
-                Box::new(AtkX1WiredTransport::new()),
-                Box::new(AtkX1DongleTransport::new()),
-                Box::new(AtkX1BtTransport::new()),
-            ],
-        ),
-        // 2. Tai nghe L30 Pro
-        DeviceProfile::new(
-            DeviceKind::Headset,
-            "Tai nghe L30 Pro",
-            vec![
-                Box::new(L30ProDongleTransport::new()),
-                Box::new(L30ProBtTransport::new()),
-            ],
-        ),
-        // 3. Tay cầm DualShock 4
-        DeviceProfile::new(
-            DeviceKind::Gamepad,
-            "Tay cầm DualShock 4",
-            vec![
-                Box::new(Ds4WiredTransport::new()),
-                Box::new(Ds4DongleTransport::new()),
-                Box::new(Ds4BtTransport::new()),
-            ],
-        ),
-        // 4. Bàn phím (Thiết bị thứ 4)
-        DeviceProfile::new(
-            DeviceKind::Keyboard,
-            "Bàn phím",
-            vec![
-                Box::new(GenericKeyboardWiredTransport),
-                Box::new(GenericKeyboardDongleTransport),
-                Box::new(GenericKeyboardBtTransport),
-            ],
-        ),
-    ]
-}
-
-static PROFILES: Mutex<Option<Vec<DeviceProfile>>> = Mutex::new(None);
 
 pub fn scan_peripherals() -> Vec<ScannedDevice> {
     let _scan_guard = SCAN_LOCK.lock().unwrap_or_else(|e| e.into_inner());
@@ -431,6 +331,9 @@ mod tests {
             state: TransportState::Live(BatteryInfo {
                 percentage: 100,
                 is_charging: true,
+                voltage_mv: None,
+                source: BatterySource::Direct,
+                measured_at: crate::types::current_epoch_secs(),
                 connection: ConnectionType::Wired,
                 device_name: "Test Dev".into(),
             }),
@@ -442,6 +345,9 @@ mod tests {
             state: TransportState::Live(BatteryInfo {
                 percentage: 85,
                 is_charging: false,
+                voltage_mv: None,
+                source: BatterySource::Direct,
+                measured_at: crate::types::current_epoch_secs(),
                 connection: ConnectionType::Dongle24G,
                 device_name: "Test Dev".into(),
             }),
@@ -453,6 +359,9 @@ mod tests {
             state: TransportState::Live(BatteryInfo {
                 percentage: 80,
                 is_charging: false,
+                voltage_mv: None,
+                source: BatterySource::Direct,
+                measured_at: crate::types::current_epoch_secs(),
                 connection: ConnectionType::Bluetooth,
                 device_name: "Test Dev".into(),
             }),
