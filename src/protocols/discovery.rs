@@ -7,6 +7,7 @@ use crate::protocols::atk_x1::{AtkX1DongleTransport, AtkX1WiredTransport};
 use crate::protocols::bt_battery::BtDeviceInfo;
 use crate::protocols::hid_battery::read_standard_hid_battery;
 use crate::protocols::logitech::{read_logitech_battery, LogiOutcome, LOGITECH_VID};
+use crate::protocols::steelseries::{is_nova_pro, read_nova_pro_battery, NovaOutcome};
 use crate::protocols::ds4::{Ds4BtTransport, Ds4WiredTransport};
 use crate::protocols::l30_pro::{L30ProBtTransport, L30ProDongleTransport};
 use crate::protocols::{DeviceTransport, ScanContext, ScannedDevice, TransportState};
@@ -231,6 +232,33 @@ fn probe_auto_battery_protocols(
         ConnectionType::Dongle24G => "Dongle 2.4G",
         ConnectionType::Bluetooth => "Bluetooth",
     };
+
+    // 3b. SteelSeries Arctis Nova Pro Wireless (qua base station)
+    if is_nova_pro(vid, pid) {
+        let cache_key = format!("steelseries_{:04X}_{:04X}", vid, pid);
+        match read_nova_pro_battery(interfaces) {
+            NovaOutcome::Live(s) => {
+                crate::config::save_cached_battery(&cache_key, s.percent, current_epoch_secs());
+                let r = BatteryReading {
+                    percent: s.percent,
+                    charging: s.charging,
+                    voltage_mv: None,
+                    source: BatterySource::Direct,
+                    measured_at: current_epoch_secs(),
+                };
+                let chg = if s.charging { " (Đang sạc ⚡)" } else { "" };
+                let spare = s.spare_percent.map(|p| format!(", pin dự phòng {}%", p)).unwrap_or_default();
+                return (Some(r), format!("{}%{} ({}{})", s.percent, chg, conn_label, spare));
+            }
+            NovaOutcome::Offline => {
+                if let Some((r, st)) = cached_reading(&cache_key, &cache_key, "Tai nghe tắt") {
+                    return (Some(r), st);
+                }
+                return (None, format!("{} (tai nghe đang tắt)", conn_label));
+            }
+            NovaOutcome::NotSupported => {}
+        }
+    }
 
     // 4. Logitech HID++ 2.0 (receiver Lightspeed / Unifying / Bolt, cáp, BLE)
     if vid == LOGITECH_VID {

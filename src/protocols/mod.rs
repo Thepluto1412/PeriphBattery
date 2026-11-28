@@ -5,6 +5,7 @@ pub mod hid_battery;
 pub mod logitech;
 pub mod ds4;
 pub mod l30_pro;
+pub mod steelseries;
 
 pub use discovery::{auto_discover_all_peripherals, lookup_vendor_name};
 
