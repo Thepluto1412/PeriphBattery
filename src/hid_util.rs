@@ -78,6 +78,47 @@ pub struct HIDP_CAPS {
     pub number_feature_data_indices: u16,
 }
 
+/// HIDP_VALUE_CAPS (hidpi.h) – 72 byte. Trường cuối là union Range/NotRange:
+/// khi `is_range == 0` thì `usage_min` chính là `NotRange.Usage`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct HIDP_VALUE_CAPS {
+    pub usage_page: u16,
+    pub report_id: u8,
+    pub is_alias: u8,
+    pub bit_field: u16,
+    pub link_collection: u16,
+    pub link_usage: u16,
+    pub link_usage_page: u16,
+    pub is_range: u8,
+    pub is_string_range: u8,
+    pub is_designator_range: u8,
+    pub is_absolute: u8,
+    pub has_null: u8,
+    pub reserved: u8,
+    pub bit_size: u16,
+    pub report_count: u16,
+    pub reserved2: [u16; 5],
+    pub units_exp: u32,
+    pub units: u32,
+    pub logical_min: i32,
+    pub logical_max: i32,
+    pub physical_min: i32,
+    pub physical_max: i32,
+    pub usage_min: u16,
+    pub usage_max: u16,
+    pub string_min: u16,
+    pub string_max: u16,
+    pub designator_min: u16,
+    pub designator_max: u16,
+    pub data_index_min: u16,
+    pub data_index_max: u16,
+}
+
+pub const HIDP_STATUS_SUCCESS: i32 = 0x0011_0000;
+pub const HIDP_INPUT: i32 = 0;
+pub const HIDP_FEATURE: i32 = 2;
+
 #[repr(C)]
 pub struct SP_DEVICE_INTERFACE_DATA {
     pub cb_size: u32,
@@ -156,7 +197,9 @@ pub type FnHidP_GetCaps = unsafe extern "system" fn(preparsed_data: *mut c_void,
 pub type FnHidD_GetFeature = unsafe extern "system" fn(hid_device_object: HANDLE, report_buffer: *mut c_void, report_buffer_length: u32) -> u8;
 pub type FnHidD_SetFeature = unsafe extern "system" fn(hid_device_object: HANDLE, report_buffer: *const c_void, report_buffer_length: u32) -> u8;
 pub type FnHidD_GetInputReport = unsafe extern "system" fn(hid_device_object: HANDLE, report_buffer: *mut c_void, report_buffer_length: u32) -> u8;
-pub type FnHidD_GetProductString = unsafe extern "system" fn(hid_device_object: HANDLE, buffer: *mut u16, buffer_length: u32) -> u8;
+pub type FnHidP_GetValueCaps = unsafe extern "system" fn(report_type: i32, value_caps: *mut HIDP_VALUE_CAPS, value_caps_length: *mut u16, preparsed_data: *mut c_void) -> i32;
+pub type FnHidP_GetUsageValue = unsafe extern "system" fn(report_type: i32, usage_page: u16, link_collection: u16, usage: u16, usage_value: *mut u32, preparsed_data: *mut c_void, report: *mut u8, report_length: u32) -> i32;
+pub type FnHidD_GetProductString =unsafe extern "system" fn(hid_device_object: HANDLE, buffer: *mut u16, buffer_length: u32) -> u8;
 pub type FnHidD_GetManufacturerString = unsafe extern "system" fn(hid_device_object: HANDLE, buffer: *mut u16, buffer_length: u32) -> u8;
 
 pub type FnSetupDiGetClassDevsW = unsafe extern "system" fn(class_guid: *const GUID, enumerator: *const u16, hwnd_parent: *mut c_void, flags: u32) -> *mut c_void;
@@ -173,6 +216,8 @@ pub struct HidLib {
     pub get_feature: FnHidD_GetFeature,
     pub set_feature: FnHidD_SetFeature,
     pub get_input_report: Option<FnHidD_GetInputReport>,
+    pub get_value_caps: Option<FnHidP_GetValueCaps>,
+    pub get_usage_value: Option<FnHidP_GetUsageValue>,
     pub get_product_string: Option<FnHidD_GetProductString>,
     pub get_manufacturer_string: Option<FnHidD_GetManufacturerString>,
 }
@@ -193,7 +238,11 @@ pub fn load_hid_lib() -> Result<HidLib, BatteryError> {
         let get_input = GetProcAddress(lib, b"HidD_GetInputReport\0".as_ptr());
         let get_prod = GetProcAddress(lib, b"HidD_GetProductString\0".as_ptr());
         let get_mfg = GetProcAddress(lib, b"HidD_GetManufacturerString\0".as_ptr());
+        let get_vcaps = GetProcAddress(lib, b"HidP_GetValueCaps\0".as_ptr());
+        let get_uval = GetProcAddress(lib, b"HidP_GetUsageValue\0".as_ptr());
         Ok(HidLib {
+            get_value_caps: if !get_vcaps.is_null() { Some(std::mem::transmute(get_vcaps)) } else { None },
+            get_usage_value: if !get_uval.is_null() { Some(std::mem::transmute(get_uval)) } else { None },
             get_hid_guid: std::mem::transmute(GetProcAddress(lib, b"HidD_GetHidGuid\0".as_ptr())),
             get_attributes: std::mem::transmute(GetProcAddress(lib, b"HidD_GetAttributes\0".as_ptr())),
             get_preparsed_data: std::mem::transmute(GetProcAddress(lib, b"HidD_GetPreparsedData\0".as_ptr())),
@@ -546,6 +595,36 @@ impl SafeHidHandle {
         Ok(Self { handle })
     }
 
+    /// Mở handle ĐỒNG BỘ (không FILE_FLAG_OVERLAPPED) để gọi HidD_GetFeature / HidD_GetInputReport.
+    /// Thử quyền đọc+ghi trước; chuột/bàn phím bị Windows giữ độc quyền thì lùi về quyền truy vấn (0).
+    pub fn open_sync(path_u16: &[u16]) -> Result<Self, BatteryError> {
+        for access in [GENERIC_READ | GENERIC_WRITE, 0] {
+            let handle = unsafe {
+                CreateFileW(
+                    path_u16.as_ptr(),
+                    access,
+                    FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    null_mut(),
+                    OPEN_EXISTING,
+                    0,
+                    null_mut(),
+                )
+            };
+            if handle != INVALID_HANDLE_VALUE {
+                return Ok(Self { handle });
+            }
+        }
+        Err(BatteryError::IoError(format!("Không thể mở thiết bị HID (Win32 Error: {})", unsafe { GetLastError() })))
+    }
+
+    /// Huỷ thao tác overlapped đang chờ và ĐỢI huỷ xong trước khi giải phóng OVERLAPPED/event,
+    /// tránh kernel ghi vào vùng nhớ stack đã bị giải phóng.
+    unsafe fn cancel_pending(&self, overlapped: &mut OVERLAPPED) {
+        CancelIo(self.handle);
+        let mut transferred = 0u32;
+        GetOverlappedResult(self.handle, overlapped, &mut transferred, 1);
+    }
+
     pub fn read_timeout(&self, buf: &mut [u8], timeout_ms: u32) -> Result<usize, BatteryError> {
         let h_event = unsafe { CreateEventW(null_mut(), 1, 0, null()) };
         if h_event.is_null() {
@@ -581,7 +660,7 @@ impl SafeHidHandle {
                     }
                 } else {
                     unsafe {
-                        CancelIo(self.handle);
+                        self.cancel_pending(&mut overlapped);
                         CloseHandle(h_event);
                     }
                     return Err(BatteryError::Timeout);
@@ -631,7 +710,7 @@ impl SafeHidHandle {
                     }
                 } else {
                     unsafe {
-                        CancelIo(self.handle);
+                        self.cancel_pending(&mut overlapped);
                         CloseHandle(h_event);
                     }
                     return Err(BatteryError::Timeout);

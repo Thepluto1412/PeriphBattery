@@ -1,6 +1,8 @@
 pub mod atk_x1;
 pub mod bt_battery;
 pub mod discovery;
+pub mod hid_battery;
+pub mod logitech;
 pub mod ds4;
 pub mod l30_pro;
 

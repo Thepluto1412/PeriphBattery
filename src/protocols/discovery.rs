@@ -4,6 +4,9 @@
 use std::collections::{HashMap, HashSet};
 use crate::hid_util::DiscoveredDevice;
 use crate::protocols::atk_x1::{AtkX1DongleTransport, AtkX1WiredTransport};
+use crate::protocols::bt_battery::BtDeviceInfo;
+use crate::protocols::hid_battery::read_standard_hid_battery;
+use crate::protocols::logitech::{read_logitech_battery, LogiOutcome, LOGITECH_VID};
 use crate::protocols::ds4::{Ds4BtTransport, Ds4WiredTransport};
 use crate::protocols::l30_pro::{L30ProBtTransport, L30ProDongleTransport};
 use crate::protocols::{DeviceTransport, ScanContext, ScannedDevice, TransportState};
@@ -74,12 +77,70 @@ pub fn is_internal_system_device(path: &str, vid: u16, _pid: u16) -> bool {
     false
 }
 
+/// Ghép một thiết bị HID Bluetooth với đúng mục trong danh sách Bluetooth của Windows.
+/// Chỉ khớp theo MAC có trong đường dẫn HID (BLE) hoặc tên trùng product string,
+/// KHÔNG khớp theo từ khoá loại thiết bị (tránh lấy nhầm pin của thiết bị Bluetooth khác).
+pub fn match_bt_device_for_hid<'a>(
+    interfaces: &[&DiscoveredDevice],
+    product: Option<&str>,
+    bt_devices: &'a [BtDeviceInfo],
+) -> Option<&'a BtDeviceInfo> {
+    let paths: Vec<String> = interfaces.iter().map(|d| d.path.to_uppercase()).collect();
+    let product_upper = product.map(|p| p.trim().to_uppercase()).filter(|p| p.len() >= 4);
+
+    let score = |bt: &BtDeviceInfo| -> Option<u8> {
+        let mac = bt.mac.to_uppercase();
+        if mac.len() == 12 && paths.iter().any(|p| p.contains(&mac)) {
+            return Some(0);
+        }
+        let name = bt.name.trim().to_uppercase();
+        match &product_upper {
+            Some(p) if name == *p => Some(1),
+            Some(p) if name.starts_with(p.as_str()) => Some(2),
+            _ => None,
+        }
+    };
+
+    bt_devices
+        .iter()
+        .filter(|bt| bt.is_connected)
+        .filter_map(|bt| score(bt).map(|s| (s, bt.battery_percent.is_none(), bt)))
+        .min_by_key(|(s, no_bat, _)| (*s, *no_bat))
+        .map(|(_, _, bt)| bt)
+}
+
+fn bt_key(bt: &BtDeviceInfo) -> String {
+    if bt.mac.is_empty() { format!("NAME:{}", bt.name.to_uppercase()) } else { bt.mac.to_uppercase() }
+}
+
+/// Thông tin thiết bị mà giao thức đọc được (vd tên/loại thật của chuột phía sau receiver Logitech)
+#[derive(Default)]
+struct DeviceHints {
+    name: Option<String>,
+    kind: Option<DeviceKind>,
+}
+
+fn cached_reading(key: &str, legacy: &str, prefix: &str) -> Option<(BatteryReading, String)> {
+    let (pct, ts) = crate::config::load_cached_battery_or_legacy(key, legacy)?;
+    let r = BatteryReading {
+        percent: pct,
+        charging: false,
+        voltage_mv: None,
+        source: BatterySource::Cached,
+        measured_at: ts,
+    };
+    let st = format!("{}% ({} - {})", pct, prefix, r.format_age());
+    Some((r, st))
+}
+
 /// Tự động quét các giao thức pin theo ưu tiên Có dây > Dongle > Bluetooth
 fn probe_auto_battery_protocols(
     vid: u16,
     pid: u16,
-    kind: DeviceKind,
+    interfaces: &[&DiscoveredDevice],
     connection: ConnectionType,
+    matched_bt: Option<&BtDeviceInfo>,
+    hints: &mut DeviceHints,
     ctx: &ScanContext,
 ) -> (Option<BatteryReading>, String) {
     // 1. Giao thức ATK X1 / VGN
@@ -165,31 +226,72 @@ fn probe_auto_battery_protocols(
         }
     }
 
-    // 4. Tìm kiếm pin trong danh sách Windows Bluetooth DevNode Battery
-    let kw = match kind {
-        DeviceKind::Headset => vec!["HEADSET", "AUDIO", "HEADPHONE", "L30", "AIRPODS", "EARBUDS", "NOVA", "ARCTIS"],
-        DeviceKind::Mouse => vec!["MOUSE", "CHUỘT"],
-        DeviceKind::Gamepad => vec!["CONTROLLER", "GAMEPAD", "DUALSHOCK", "WIRELESS CONTROLLER", "XBOX"],
-        DeviceKind::Keyboard => vec!["KEYBOARD", "BÀN PHÍM"],
+    let conn_label = match connection {
+        ConnectionType::Wired => "Cáp USB",
+        ConnectionType::Dongle24G => "Dongle 2.4G",
+        ConnectionType::Bluetooth => "Bluetooth",
     };
-    if let Some((pct, charging, _name)) = crate::protocols::bt_battery::find_bluetooth_battery(&ctx.bt_devices, &kw, None) {
-        let chg = if charging { " (Đang sạc ⚡)" } else { "" };
+
+    // 4. Logitech HID++ 2.0 (receiver Lightspeed / Unifying / Bolt, cáp, BLE)
+    if vid == LOGITECH_VID {
+        let cache_key = format!("logi_{:04X}_{:04X}", vid, pid);
+        match read_logitech_battery(pid, interfaces) {
+            LogiOutcome::Live(b) => {
+                hints.name = b.name.clone();
+                hints.kind = b.kind;
+                crate::config::save_cached_battery(&cache_key, b.percent, current_epoch_secs());
+                let r = BatteryReading {
+                    percent: b.percent,
+                    charging: b.charging,
+                    voltage_mv: b.voltage_mv,
+                    source: if b.estimated { BatterySource::Estimated } else { BatterySource::Direct },
+                    measured_at: current_epoch_secs(),
+                };
+                let chg = if b.charging { " (Đang sạc ⚡)" } else { "" };
+                let mv_str = b.voltage_mv.map(|m| format!(" / {}mV", m)).unwrap_or_default();
+                return (Some(r), format!("{}%{}{} ({})", b.percent, mv_str, chg, conn_label));
+            }
+            LogiOutcome::Unreachable(reason) => {
+                if let Some((r, st)) = cached_reading(&cache_key, &cache_key, "Lưu") {
+                    return (Some(r), st);
+                }
+                return (None, format!("{} ({})", conn_label, reason));
+            }
+            LogiOutcome::NotSupported => {}
+        }
+    }
+
+    // 5. Chuẩn HID chung (Battery Strength / Battery System) – áp dụng cho mọi hãng
+    if let Some((pct, charging)) = read_standard_hid_battery(interfaces) {
         let r = BatteryReading {
             percent: pct,
             charging,
             voltage_mv: None,
+            source: BatterySource::Direct,
+            measured_at: current_epoch_secs(),
+        };
+        let chg = if charging { " (Đang sạc ⚡)" } else { "" };
+        return (Some(r), format!("{}%{} ({})", pct, chg, conn_label));
+    }
+
+    // 6. Pin do Windows báo cho ĐÚNG thiết bị Bluetooth này (đã ghép theo MAC/tên ở tầng trên)
+    if let Some(pct) = matched_bt.and_then(|bt| bt.battery_percent) {
+        let r = BatteryReading {
+            percent: pct,
+            charging: false,
+            voltage_mv: None,
             source: BatterySource::WindowsPnp,
             measured_at: current_epoch_secs(),
         };
-        return (Some(r), format!("{}%{} (Bluetooth)", pct, chg));
+        return (Some(r), format!("{}% (Bluetooth)", pct));
     }
 
-    // 5. Nếu kết nối bằng Cáp USB trực tiếp và không phát hiện pin -> Cấp nguồn liên tục ⚡
+    // 7. Nếu kết nối bằng Cáp USB trực tiếp và không phát hiện pin -> Cấp nguồn liên tục ⚡
     if connection == ConnectionType::Wired {
         return (None, "Cáp USB (Cấp nguồn trực tiếp ⚡)".to_string());
     }
 
-    // 6. Mặc định cho Dongle 2.4G hoặc Bluetooth chưa đọc được pin
+    // 8. Mặc định cho Dongle 2.4G hoặc Bluetooth chưa đọc được pin
     if connection == ConnectionType::Dongle24G {
         (None, "Dongle 2.4G (Đang kết nối)".to_string())
     } else {
@@ -201,6 +303,8 @@ fn probe_auto_battery_protocols(
 pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
     let mut scanned_list: Vec<ScannedDevice> = Vec::new();
     let mut processed_keys: HashSet<(u16, u16)> = HashSet::new();
+    // Thiết bị Bluetooth đã được ghép với một thiết bị HID ở bước 1 → không liệt kê lại ở bước 2
+    let mut consumed_bt: HashSet<String> = HashSet::new();
 
     let cfg = crate::config::AppConfig::load();
 
@@ -261,6 +365,7 @@ pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
         }
 
         let vendor = mfg_name.unwrap_or_else(|| lookup_vendor_name(vid).to_string());
+        let product_name_raw = product_name.clone();
         let default_model = product_name.unwrap_or_else(|| {
             if vid == 0x373B && (pid == 0x10C9 || pid == 0x1106) {
                 "Chuột ATK X1".to_string()
@@ -311,9 +416,31 @@ pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
             ConnectionType::Wired
         };
 
-        let mut display_name = default_model;
+        // Chỉ thiết bị HID đi qua Bluetooth mới được ghép với danh sách Bluetooth của Windows
+        let matched_bt = if connection == ConnectionType::Bluetooth {
+            match_bt_device_for_hid(&interfaces, product_name_raw.as_deref(), &ctx.bt_devices)
+        } else {
+            None
+        };
+        if let Some(bt) = matched_bt {
+            consumed_bt.insert(bt_key(bt));
+        }
 
-        // Áp dụng tùy chỉnh sửa thông tin của người dùng nếu có (Yêu cầu 5)
+        // Tự động quét các giao thức pin (Yêu cầu 4)
+        let mut hints = DeviceHints::default();
+        let (reading, status_text) =
+            probe_auto_battery_protocols(vid, pid, &interfaces, connection, matched_bt, &mut hints, ctx);
+
+        // Tên/loại thật do giao thức báo (vd chuột phía sau receiver) thay cho "USB Receiver"
+        let mut display_name = match hints.name {
+            Some(n) => n,
+            None => default_model,
+        };
+        if let Some(k) = hints.kind {
+            kind = k;
+        }
+
+        // Áp dụng tùy chỉnh sửa thông tin của người dùng nếu có (Yêu cầu 5) – luôn ưu tiên cao nhất
         let mut is_enabled = cfg.is_device_enabled(&id);
         if let Some(setting) = cfg.get_device_setting(&id) {
             if let Some(custom_name) = &setting.custom_name {
@@ -334,8 +461,6 @@ pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
             is_enabled = setting.enabled;
         }
 
-        // Tự động quét các giao thức pin (Yêu cầu 4)
-        let (reading, status_text) = probe_auto_battery_protocols(vid, pid, kind, connection, ctx);
         let pct = reading.as_ref().map(|r| r.percent);
         // Không có số pin thì không coi là "đang sạc"; tray tự vẽ tia sét "cấp nguồn trực tiếp"
         // cho thiết bị cáp USB không có pin (xem tray::icon_charging_state).
@@ -374,8 +499,10 @@ pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
             format!("BT_{}", bt.name.replace(' ', "_"))
         };
 
-        // Tránh trùng lặp nếu HID ở trên đã phát hiện qua Bluetooth HID
-        if scanned_list.iter().any(|d| d.id == id || d.name.eq_ignore_ascii_case(&bt.name)) {
+        // Tránh trùng lặp nếu HID ở trên đã phát hiện (và đã ghép) qua Bluetooth HID
+        if consumed_bt.contains(&bt_key(bt))
+            || scanned_list.iter().any(|d| d.id == id || d.name.eq_ignore_ascii_case(&bt.name))
+        {
             continue;
         }
 
@@ -460,4 +587,64 @@ pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
     });
 
     scanned_list
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn hid(path: &str) -> DiscoveredDevice {
+        DiscoveredDevice {
+            path: path.into(),
+            path_u16: vec![0],
+            vid: 0x1234,
+            pid: 0x5678,
+            usage_page: 0x01,
+            usage: 0x02,
+            input_report_length: 8,
+            output_report_length: 0,
+            feature_report_length: 0,
+            product_string: None,
+            manufacturer_string: None,
+        }
+    }
+
+    fn bt(name: &str, mac: &str, connected: bool, bat: Option<u8>) -> BtDeviceInfo {
+        BtDeviceInfo { name: name.into(), mac: mac.into(), is_connected: connected, battery_percent: bat }
+    }
+
+    #[test]
+    fn bt_match_by_mac_in_ble_path() {
+        let d = hid(r"\?\hid#{00001812-0000-1000-8000-00805f9b34fb}_dev_vid&02046d_pid&b023_rev&0001_aabbccddeeff&col01#9&1&0&0000#{4d1e55b2}");
+        let list = vec![
+            bt("Some Headset", "112233445566", true, Some(90)),
+            bt("MX Anywhere", "AABBCCDDEEFF", true, Some(55)),
+        ];
+        let m = match_bt_device_for_hid(&[&d], Some("Different Name"), &list).unwrap();
+        assert_eq!(m.battery_percent, Some(55));
+    }
+
+    #[test]
+    fn bt_match_by_exact_product_name() {
+        let d = hid(r"\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&09cc#8&abc&0&0000#{4d1e55b2}");
+        let list = vec![bt("Wireless Controller", "001122334455", true, Some(70))];
+        let m = match_bt_device_for_hid(&[&d], Some("Wireless Controller"), &list).unwrap();
+        assert_eq!(m.mac, "001122334455");
+    }
+
+    #[test]
+    fn bt_never_matches_by_device_kind_keyword() {
+        // Lỗi cũ: tai nghe lạ (HID) bị gán pin của MỘT tai nghe Bluetooth khác chỉ vì cùng chữ "HEADSET"
+        let d = hid(r"\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&00020d8c_pid&9999#8&abc&0&0000#{4d1e55b2}");
+        let list = vec![bt("Sony WH-1000XM4 Headset", "A1B2C3D4E5F6", true, Some(88))];
+        assert!(match_bt_device_for_hid(&[&d], Some("Gaming Headset X"), &list).is_none());
+        assert!(match_bt_device_for_hid(&[&d], None, &list).is_none());
+    }
+
+    #[test]
+    fn bt_ignores_disconnected_devices() {
+        let d = hid(r"\?\hid#{00001124-0000-1000-8000-00805f9b34fb}_vid&0002054c_pid&09cc#8&abc&0&0000#{4d1e55b2}");
+        let list = vec![bt("Wireless Controller", "001122334455", false, Some(70))];
+        assert!(match_bt_device_for_hid(&[&d], Some("Wireless Controller"), &list).is_none());
+    }
 }
