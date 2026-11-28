@@ -1,5 +1,6 @@
 pub mod atk_x1;
 pub mod bt_battery;
+pub mod cmedia;
 pub mod discovery;
 pub mod hid_battery;
 pub mod logitech;

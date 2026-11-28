@@ -153,11 +153,21 @@ impl Channel {
 
     /// Bỏ các gói còn sót trong hàng đợi (phản hồi đến muộn, notification)
     fn drain(&self) {
+        // Giới hạn số gói bỏ đi để không kẹt nếu thiết bị gửi notification liên tục
+        const MAX_DRAIN: usize = 64;
         let mut buf = vec![0u8; self.long_in_len.max(LEN_LONG)];
-        while self.long.read_timeout(&mut buf, 0).is_ok() {}
+        for _ in 0..MAX_DRAIN {
+            if self.long.read_timeout(&mut buf, 0).is_err() {
+                break;
+            }
+        }
         if let Some((ref h, l)) = self.short {
             let mut b = vec![0u8; l.max(LEN_SHORT)];
-            while h.read_timeout(&mut b, 0).is_ok() {}
+            for _ in 0..MAX_DRAIN {
+                if h.read_timeout(&mut b, 0).is_err() {
+                    break;
+                }
+            }
         }
     }
 

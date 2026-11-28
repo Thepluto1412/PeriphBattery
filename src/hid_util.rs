@@ -78,6 +78,35 @@ pub struct HIDP_CAPS {
     pub number_feature_data_indices: u16,
 }
 
+/// HIDP_BUTTON_CAPS (hidpi.h) – 72 byte. Windows xếp các main item dạng Array (dữ liệu vendor thường khai
+/// kiểu này) vào button caps, nên phải đọc cả button caps mới biết đủ report ID của một collection.
+#[repr(C)]
+#[derive(Clone, Copy, Debug)]
+pub struct HIDP_BUTTON_CAPS {
+    pub usage_page: u16,
+    pub report_id: u8,
+    pub is_alias: u8,
+    pub bit_field: u16,
+    pub link_collection: u16,
+    pub link_usage: u16,
+    pub link_usage_page: u16,
+    pub is_range: u8,
+    pub is_string_range: u8,
+    pub is_designator_range: u8,
+    pub is_absolute: u8,
+    pub report_count: u16,
+    pub reserved2: u16,
+    pub reserved: [u32; 9],
+    pub usage_min: u16,
+    pub usage_max: u16,
+    pub string_min: u16,
+    pub string_max: u16,
+    pub designator_min: u16,
+    pub designator_max: u16,
+    pub data_index_min: u16,
+    pub data_index_max: u16,
+}
+
 /// HIDP_VALUE_CAPS (hidpi.h) – 72 byte. Trường cuối là union Range/NotRange:
 /// khi `is_range == 0` thì `usage_min` chính là `NotRange.Usage`.
 #[repr(C)]
@@ -117,6 +146,7 @@ pub struct HIDP_VALUE_CAPS {
 
 pub const HIDP_STATUS_SUCCESS: i32 = 0x0011_0000;
 pub const HIDP_INPUT: i32 = 0;
+pub const HIDP_OUTPUT: i32 = 1;
 pub const HIDP_FEATURE: i32 = 2;
 
 #[repr(C)]
@@ -198,6 +228,7 @@ pub type FnHidD_GetFeature = unsafe extern "system" fn(hid_device_object: HANDLE
 pub type FnHidD_SetFeature = unsafe extern "system" fn(hid_device_object: HANDLE, report_buffer: *const c_void, report_buffer_length: u32) -> u8;
 pub type FnHidD_GetInputReport = unsafe extern "system" fn(hid_device_object: HANDLE, report_buffer: *mut c_void, report_buffer_length: u32) -> u8;
 pub type FnHidP_GetValueCaps = unsafe extern "system" fn(report_type: i32, value_caps: *mut HIDP_VALUE_CAPS, value_caps_length: *mut u16, preparsed_data: *mut c_void) -> i32;
+pub type FnHidP_GetButtonCaps = unsafe extern "system" fn(report_type: i32, button_caps: *mut HIDP_BUTTON_CAPS, button_caps_length: *mut u16, preparsed_data: *mut c_void) -> i32;
 pub type FnHidP_GetUsageValue = unsafe extern "system" fn(report_type: i32, usage_page: u16, link_collection: u16, usage: u16, usage_value: *mut u32, preparsed_data: *mut c_void, report: *mut u8, report_length: u32) -> i32;
 pub type FnHidD_GetProductString =unsafe extern "system" fn(hid_device_object: HANDLE, buffer: *mut u16, buffer_length: u32) -> u8;
 pub type FnHidD_GetManufacturerString = unsafe extern "system" fn(hid_device_object: HANDLE, buffer: *mut u16, buffer_length: u32) -> u8;
@@ -217,6 +248,7 @@ pub struct HidLib {
     pub set_feature: FnHidD_SetFeature,
     pub get_input_report: Option<FnHidD_GetInputReport>,
     pub get_value_caps: Option<FnHidP_GetValueCaps>,
+    pub get_button_caps: Option<FnHidP_GetButtonCaps>,
     pub get_usage_value: Option<FnHidP_GetUsageValue>,
     pub get_product_string: Option<FnHidD_GetProductString>,
     pub get_manufacturer_string: Option<FnHidD_GetManufacturerString>,
@@ -239,9 +271,11 @@ pub fn load_hid_lib() -> Result<HidLib, BatteryError> {
         let get_prod = GetProcAddress(lib, b"HidD_GetProductString\0".as_ptr());
         let get_mfg = GetProcAddress(lib, b"HidD_GetManufacturerString\0".as_ptr());
         let get_vcaps = GetProcAddress(lib, b"HidP_GetValueCaps\0".as_ptr());
+        let get_bcaps = GetProcAddress(lib, b"HidP_GetButtonCaps\0".as_ptr());
         let get_uval = GetProcAddress(lib, b"HidP_GetUsageValue\0".as_ptr());
         Ok(HidLib {
             get_value_caps: if !get_vcaps.is_null() { Some(std::mem::transmute(get_vcaps)) } else { None },
+            get_button_caps: if !get_bcaps.is_null() { Some(std::mem::transmute(get_bcaps)) } else { None },
             get_usage_value: if !get_uval.is_null() { Some(std::mem::transmute(get_uval)) } else { None },
             get_hid_guid: std::mem::transmute(GetProcAddress(lib, b"HidD_GetHidGuid\0".as_ptr())),
             get_attributes: std::mem::transmute(GetProcAddress(lib, b"HidD_GetAttributes\0".as_ptr())),
@@ -546,6 +580,65 @@ pub fn find_devices_by_vid_pid(
         .into_iter()
         .filter(|d| d.vid == target_vid && (target_pids.is_empty() || target_pids.contains(&d.pid)))
         .collect())
+}
+
+/// Một trường dữ liệu khai trong report descriptor: loại report, report ID và usage page của trường
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct ReportField {
+    pub report_type: i32,
+    pub report_id: u8,
+    pub usage_page: u16,
+}
+
+/// Mọi trường (value caps + button caps) của cả 3 loại report (Input/Output/Feature) của một collection.
+/// Chỉ đọc report descriptor mà Windows đã phân tích sẵn (preparsed data): KHÔNG gửi gì tới thiết bị.
+pub fn read_report_fields(dev: &DiscoveredDevice) -> Option<Vec<ReportField>> {
+    let hid = load_hid_lib().ok()?;
+    let handle = SafeHidHandle::open_sync(&dev.path_u16).ok()?;
+    unsafe {
+        let mut preparsed: *mut c_void = null_mut();
+        if (hid.get_preparsed_data)(handle.handle, &mut preparsed) == 0 {
+            return None;
+        }
+        let mut caps: HIDP_CAPS = std::mem::zeroed();
+        let ok = (hid.get_caps)(preparsed, &mut caps) == HIDP_STATUS_SUCCESS;
+        let mut out = Vec::new();
+        if ok {
+            let groups = [
+                (HIDP_INPUT, caps.number_input_value_caps, caps.number_input_button_caps),
+                (HIDP_OUTPUT, caps.number_output_value_caps, caps.number_output_button_caps),
+                (HIDP_FEATURE, caps.number_feature_value_caps, caps.number_feature_button_caps),
+            ];
+            for (rt, n_value, n_button) in groups {
+                if let (Some(get_value_caps), true) = (hid.get_value_caps, n_value > 0) {
+                    let mut buf: Vec<HIDP_VALUE_CAPS> = vec![std::mem::zeroed(); n_value as usize];
+                    let mut len = n_value;
+                    if get_value_caps(rt, buf.as_mut_ptr(), &mut len, preparsed) == HIDP_STATUS_SUCCESS {
+                        out.extend(buf.iter().take(len as usize).map(|c| ReportField {
+                            report_type: rt,
+                            report_id: c.report_id,
+                            usage_page: c.usage_page,
+                        }));
+                    }
+                }
+                if let (Some(get_button_caps), true) = (hid.get_button_caps, n_button > 0) {
+                    let mut buf: Vec<HIDP_BUTTON_CAPS> = vec![std::mem::zeroed(); n_button as usize];
+                    let mut len = n_button;
+                    if get_button_caps(rt, buf.as_mut_ptr(), &mut len, preparsed) == HIDP_STATUS_SUCCESS {
+                        out.extend(buf.iter().take(len as usize).map(|c| ReportField {
+                            report_type: rt,
+                            report_id: c.report_id,
+                            usage_page: c.usage_page,
+                        }));
+                    }
+                }
+            }
+            out.sort();
+            out.dedup();
+        }
+        (hid.free_preparsed_data)(preparsed);
+        if ok { Some(out) } else { None }
+    }
 }
 
 pub struct SafeHidHandle {

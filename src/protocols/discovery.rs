@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use crate::hid_util::DiscoveredDevice;
 use crate::protocols::atk_x1::{AtkX1DongleTransport, AtkX1WiredTransport};
 use crate::protocols::bt_battery::BtDeviceInfo;
+use crate::protocols::cmedia::{read_cmedia_battery, CmOutcome};
 use crate::protocols::hid_battery::read_standard_hid_battery;
 use crate::protocols::logitech::{read_logitech_battery, LogiOutcome, LOGITECH_VID};
 use crate::protocols::steelseries::{is_nova_pro, read_nova_pro_battery, NovaOutcome};
@@ -119,6 +120,65 @@ fn bt_key(bt: &BtDeviceInfo) -> String {
 struct DeviceHints {
     name: Option<String>,
     kind: Option<DeviceKind>,
+    /// Kiểu kết nối suy ra từ giao thức (vd thiết bị báo đang chạy bằng pin thì không thể là cáp USB)
+    connection: Option<ConnectionType>,
+}
+
+fn connection_label(connection: ConnectionType) -> &'static str {
+    match connection {
+        ConnectionType::Wired => "Cáp USB",
+        ConnectionType::Dongle24G => "Dongle 2.4G",
+        ConnectionType::Bluetooth => "Bluetooth",
+    }
+}
+
+/// Giao thức pin C-Media XearONE (report 0x55). None nếu thiết bị không dùng giao thức này.
+fn probe_cmedia(
+    interfaces: &[&DiscoveredDevice],
+    cache_key: &str,
+    connection: ConnectionType,
+    hints: &mut DeviceHints,
+) -> Option<(Option<BatteryReading>, String)> {
+    match read_cmedia_battery(interfaces) {
+        CmOutcome::Live { percent, charging, on_battery } => {
+            hints.kind = Some(DeviceKind::Headset);
+            // Đang chạy bằng pin thì không thể đang được cấp nguồn qua cáp → đi qua dongle không dây
+            let conn = if on_battery && connection == ConnectionType::Wired {
+                ConnectionType::Dongle24G
+            } else {
+                connection
+            };
+            if conn != connection {
+                hints.connection = Some(conn);
+            }
+            crate::config::save_cached_battery(cache_key, percent, current_epoch_secs());
+            let r = BatteryReading {
+                percent,
+                charging,
+                voltage_mv: None,
+                source: BatterySource::Direct,
+                measured_at: current_epoch_secs(),
+            };
+            let chg = if charging { " (Đang sạc ⚡)" } else { "" };
+            Some((Some(r), format!("{}%{} ({})", percent, chg, connection_label(conn))))
+        }
+        CmOutcome::Disconnected => {
+            // Thiết bị khẳng định qua giao thức C-Media là tai nghe đang tắt / mất kết nối
+            hints.kind = Some(DeviceKind::Headset);
+            if let Some((r, st)) = cached_reading(cache_key, cache_key, "Tai nghe tắt") {
+                return Some((Some(r), st));
+            }
+            Some((None, format!("{} (tai nghe đang tắt)", connection_label(connection))))
+        }
+        CmOutcome::NoReply => {
+            // Chỉ coi là tai nghe C-Media không phản hồi nếu thiết bị TỪNG trả lời giao thức này (có số đã lưu);
+            // nếu chưa từng, để các bước sau xử lý như thiết bị thường.
+            let (r, st) = cached_reading(cache_key, cache_key, "Lưu")?;
+            hints.kind = Some(DeviceKind::Headset);
+            Some((Some(r), st))
+        }
+        CmOutcome::NotSupported => None,
+    }
 }
 
 fn cached_reading(key: &str, legacy: &str, prefix: &str) -> Option<(BatteryReading, String)> {
@@ -210,6 +270,13 @@ fn probe_auto_battery_protocols(
             crate::config::save_cached_battery(crate::config::CACHE_KEY_L30_PRO, info.percentage, info.measured_at);
             return (Some(info.to_reading()), format!("{}% (Bluetooth)", info.percentage));
         }
+        // Lô dongle có report 0x55 (giao thức pin C-Media) thì đọc trực tiếp được;
+        // lô hiện tại chỉ có ED/FD nên bước này bỏ qua ngay mà không gửi gì.
+        if let Some((Some(r), st)) = probe_cmedia(interfaces, crate::config::CACHE_KEY_L30_PRO, connection, hints) {
+            if r.source == BatterySource::Direct {
+                return (Some(r), st);
+            }
+        }
         let mut dongle = L30ProDongleTransport::new();
         if let TransportState::PresentNoBattery(reason) = dongle.probe(ctx) {
             if let Some((cached_pct, cached_ts)) = crate::config::load_cached_battery_or_legacy(crate::config::CACHE_KEY_L30_PRO, "headset") {
@@ -227,11 +294,7 @@ fn probe_auto_battery_protocols(
         }
     }
 
-    let conn_label = match connection {
-        ConnectionType::Wired => "Cáp USB",
-        ConnectionType::Dongle24G => "Dongle 2.4G",
-        ConnectionType::Bluetooth => "Bluetooth",
-    };
+    let conn_label = connection_label(connection);
 
     // 3b. SteelSeries Arctis Nova Pro Wireless (qua base station)
     if is_nova_pro(vid, pid) {
@@ -305,6 +368,12 @@ fn probe_auto_battery_protocols(
                 }
             }
         }
+    }
+
+    // 4b. Giao thức pin C-Media XearONE (report 0x55) – tai nghe dùng chip/phần mềm C-Media, mọi hãng
+    let cmedia_key = format!("cmedia_{:04X}_{:04X}", vid, pid);
+    if let Some(result) = probe_cmedia(interfaces, &cmedia_key, connection, hints) {
+        return result;
     }
 
     // 5. Chuẩn HID chung (Battery Strength / Battery System) – áp dụng cho mọi hãng
@@ -484,6 +553,9 @@ pub fn auto_discover_all_peripherals(ctx: &ScanContext) -> Vec<ScannedDevice> {
         };
         if let Some(k) = hints.kind {
             kind = k;
+        }
+        if let Some(c) = hints.connection {
+            connection = c;
         }
 
         // Áp dụng tùy chỉnh sửa thông tin của người dùng nếu có (Yêu cầu 5) – luôn ưu tiên cao nhất
